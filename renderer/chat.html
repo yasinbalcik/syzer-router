@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syzer Router · Sohbet</title><link rel="stylesheet" href="/chat.css"><script src="/chat.js" defer></script></head>
+<body><main>
+<header><div><span class="eyebrow">SYZER ROUTER</span><h1>Model sohbeti</h1></div><button id="clear" type="button">Yeni sohbet</button></header>
+<section id="access"><form id="connect"><label>Bağlantı anahtarı<input id="key" type="password" required autocomplete="off" placeholder="Size verilen bağlantı anahtarı"></label><button>Bağlan</button></form></section>
+<section class="model-row"><label>Model<select id="model" disabled></select></label><span id="status" role="status">Bağlantı bekleniyor.</span></section>
+<div id="messages" role="log" aria-label="Sohbet mesajları"><p class="hint">Bu bağlantının modelleriyle konuşun. Sohbet geçmişi yalnızca bu sekmede tutulur.</p></div>
+<form id="compose"><label for="prompt">Mesajınız</label><textarea id="prompt" rows="3" required placeholder="Bir mesaj yazın…"></textarea><div class="actions"><button id="stop" type="button" hidden>Durdur</button><button id="send" disabled>Gönder</button></div></form>
+<footer>Programın çalıştığı bilgisayar açık ve aynı ağda olmalıdır.</footer>
+</main></body></html>

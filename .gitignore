@@ -1,0 +1,13 @@
+node_modules/
+data/
+*.log
+dist/
+artifacts/
+.env
+.env.*
+*.pfx
+*.p12
+update-access.bin*
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
