@@ -24,8 +24,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:startup
-      - name: Build installer and draft release
-        run: npx electron-builder --win nsis --x64 --publish always
+      - name: Build installer
+        run: npm run dist:win
+      - name: Create one draft release with all update assets
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $artifacts = @(Get-ChildItem -LiteralPath dist -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.blockmap' -or $_.Name -eq 'latest.yml' } | ForEach-Object FullName)
+          if ($artifacts.Count -ne 3) { throw 'Expected installer, blockmap and latest.yml.' }
+          gh release create "v$version" @artifacts --verify-tag --draft --title "Syzer Router $version" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'Draft release upload failed.' }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/upload-artifact@v4
