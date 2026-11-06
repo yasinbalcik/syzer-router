@@ -43,11 +43,15 @@ test('empty/oversized/OAuth input and raw-save bypass are rejected; all malforme
   assert.equal(calls.length,0);assert.equal((await save(manager,job)).added,0);assert.deepEqual(stats(),{writes:0,encryptions:0});
 });
 
-test('auth rejection differs from timeout, permission errors, network/server failures and unexpected bodies',async()=>{
+test('auth rejection differs from timeout, permission errors, network/server failures and unexpected bodies',{timeout:5000},async()=>{
   const {manager,calls}=fixture({intervalMs:3,fetch:async(url,{headers,signal})=>{
     const key=headers.authorization.slice(7);
     if(key.startsWith('syzer-invalid-') || key==='rejected')return new Response(null,{status:401});
-    if(key==='timeout')return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+    if(key==='timeout')return new Promise((resolve,reject)=>{
+      // A real request owns a socket; the fake needs a referenced handle too.
+      const pending=setInterval(()=>{},1000);
+      signal.addEventListener('abort',()=>{clearInterval(pending);reject(signal.reason);},{once:true});
+    });
     if(key==='forbidden')return new Response(null,{status:403});
     if(key==='server')return new Response(null,{status:503});
     if(key==='network')throw new Error('remote secret must not escape');

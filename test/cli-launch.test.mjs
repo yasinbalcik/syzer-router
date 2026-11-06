@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readdir, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCliProfile } from '../src/cli-profiles.mjs';
@@ -101,7 +101,8 @@ test('Windows terminal has real interactive stdin/stdout and preserves project a
       try { result = JSON.parse(await readFile(resultPath, 'utf8')); break; } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
     }
     assert.ok(result, 'the CLI command must actually execute');
-    assert.equal(result.cwd, projectDir);
+    // Windows runners may provide TEMP in 8.3 form while PowerShell expands it.
+    assert.equal(await realpath(result.cwd), await realpath(projectDir));
     assert.equal(result.stdin, true, 'terminal must not receive EOF from ignored stdin');
     assert.equal(result.stdout, true, 'TUI must have a real console');
     assert.equal(result.profile, profile.launch.env.OPENCODE_CONFIG);
