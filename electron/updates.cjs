@@ -41,8 +41,6 @@ module.exports = function createUpdates({ app, dialog, safeStorage, getWindow, p
     let updater, onError;
     let downloading = false;
     try {
-      const token = await readToken();
-      if (!token) { status = 'Özel GitHub deposu için Ayarlar → Uygulama güncellemeleri bölümüne erişim anahtarı ekleyin.'; return; }
       const { updateRepository } = require('../package.json');
       updater = loadUpdater();
       updater.logger = null; // Avoid leaking authenticated URLs or headers into logs.
@@ -50,11 +48,21 @@ module.exports = function createUpdates({ app, dialog, safeStorage, getWindow, p
       updater.autoInstallOnAppQuit = false;
       updater.allowPrerelease = false;
       updater.allowDowngrade = false;
-      updater.setFeedURL({ provider: 'github', owner: updateRepository.owner, repo: updateRepository.repo, private: true, token });
       onError = () => {}; // check/download promises handle failures with credential-free messages.
       updater.on('error', onError);
       status = 'GitHub üzerinde yeni sürüm kontrol ediliyor…';
-      const result = await updater.checkForUpdates();
+      // Anonymous first: the same installed build keeps working when the repo becomes public,
+      // including when an old private-access token has expired or cannot be decrypted.
+      const feed = { provider: 'github', owner: updateRepository.owner, repo: updateRepository.repo };
+      updater.setFeedURL({ ...feed, private: false });
+      let result;
+      try { result = await updater.checkForUpdates(); }
+      catch {
+        const token = await readToken();
+        if (!token) { status = 'GitHub sürümlerine erişilemedi. Bağlantınızı kontrol edin; depo özel erişimdeyse Ayarlar’dan GitHub erişim anahtarı ekleyin.'; return; }
+        updater.setFeedURL({ ...feed, private: true, token });
+        result = await updater.checkForUpdates();
+      }
       if (!result?.isUpdateAvailable) { status = 'Uygulama güncel.'; return; }
       status = `Yeni sürüm: ${result.updateInfo.version}`;
       const { response } = await show({ type: 'info', title: 'Syzer Router · Güncelleme', message: `${result.updateInfo.version} sürümü hazır.`, detail: 'Güncelleme indirilirken uygulamayı kullanmaya devam edebilirsiniz.', buttons: ['İndir', 'Daha sonra'], defaultId: 0, cancelId: 1, noLink: true });

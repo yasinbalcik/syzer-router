@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import createUpdates from '../electron/updates.cjs';
 
-async function fixture(t, { packaged = true, available = true, responses = [0, 0], failure = null } = {}) {
+async function fixture(t, { packaged = true, available = true, responses = [0, 0], failure = null, privateRepository = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'syzer-updates-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const calls = [], prompts = [];
   const updater = Object.assign(new EventEmitter(), {
-    setFeedURL(feed) { calls.push(['feed', feed]); },
-    async checkForUpdates() { calls.push(['check']); if (failure === 'check') { this.emit('error', new Error('secret URL')); throw new Error('secret URL'); } return { isUpdateAvailable: available, updateInfo: { version: '0.2.0' } }; },
+    setFeedURL(feed) { this.feed = feed; calls.push(['feed', feed]); },
+    async checkForUpdates() { calls.push(['check']); if (failure === 'check' || (privateRepository && !this.feed.private)) { this.emit('error', new Error('secret URL')); throw new Error('secret URL'); } return { isUpdateAvailable: available, updateInfo: { version: '0.2.0' } }; },
     async downloadUpdate() { calls.push(['download']); if (failure === 'download') throw new Error('secret URL'); },
     quitAndInstall(...args) { calls.push(['install', ...args]); },
   });
@@ -38,14 +38,14 @@ test('private update access is protected at rest, never returned, and removable'
   assert.equal((await updates.saveToken('')).authorized, false);
 });
 
-test('development and missing access never contact GitHub', async t => {
+test('development skips checks; private repository without access reports how to connect', async t => {
   const dev = await fixture(t, { packaged: false });
   await dev.updates.saveToken('test');
   await dev.updates.check({ startup: true });
   assert.equal(dev.calls.length, 0);
   const prod = await fixture(t);
   await prod.updates.check({ startup: true });
-  assert.equal(prod.calls.length, 0);
+  assert.deepEqual(prod.calls.map(c => c[0]), ['feed', 'check']);
   assert.match((await prod.updates.view()).status, /erişim anahtarı/);
 });
 
@@ -54,9 +54,9 @@ test('startup checks only once, downloads and installs only after both approvals
   await updates.saveToken('test-private-access');
   await updates.check({ startup: true });
   await updates.check({ startup: true });
-  assert.equal(calls.filter(c => c[0] === 'check').length, 1);
-  assert.deepEqual(calls.map(c => c[0]), ['feed', 'check', 'download', 'install']);
-  assert.deepEqual(calls[0][1], { provider: 'github', owner: 'yasinbalcik', repo: 'syzer-router', private: true, token: 'test-private-access' });
+  assert.equal(calls.filter(c => c[0] === 'check').length, 2); // One startup check, anonymous then authenticated fallback.
+  assert.deepEqual(calls.map(c => c[0]), ['feed', 'check', 'feed', 'check', 'download', 'install']);
+  assert.deepEqual(calls[2][1], { provider: 'github', owner: 'yasinbalcik', repo: 'syzer-router', private: true, token: 'test-private-access' });
   assert.equal(updater.autoDownload, false);
   assert.equal(updater.autoInstallOnAppQuit, false);
   assert.equal(updater.allowPrerelease, false);
@@ -93,4 +93,21 @@ test('up-to-date version does not prompt or download', async t => {
   assert.match(state.status, /güncel/);
   assert.equal(prompts.length, 0);
   assert.equal(calls.some(c => c[0] === 'download'), false);
+});
+
+test('public repository updates work without a token after visibility changes', async t => {
+  const { updates, calls } = await fixture(t, { privateRepository: false });
+  await updates.check({ startup: true });
+  await updates.check({ startup: true });
+  assert.deepEqual(calls.map(c => c[0]), ['feed', 'check', 'download', 'install']);
+  assert.equal(calls[0][1].private, false);
+  assert.equal('token' in calls[0][1], false);
+});
+
+test('public check does not send a saved private token', async t => {
+  const { updates, calls } = await fixture(t, { privateRepository: false, available: false });
+  await updates.saveToken('expired-private-token');
+  await updates.check();
+  assert.deepEqual(calls.map(c => c[0]), ['feed', 'check']);
+  assert.equal('token' in calls[0][1], false);
 });

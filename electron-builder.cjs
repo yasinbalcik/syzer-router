@@ -9,5 +9,5 @@ module.exports = {
   artifactName: 'Syzer-Router-Setup-${version}-${arch}.${ext}',
   win: { target: [{ target: 'nsis', arch: ['x64'] }], icon: 'electron/installer-icon.png' },
   nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, deleteAppDataOnUninstall: false },
-  publish: [{ provider: 'github', ...updateRepository, private: true, releaseType: 'draft' }],
+  publish: [{ provider: 'github', ...updateRepository }],
 };

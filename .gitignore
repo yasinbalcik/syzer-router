@@ -9,5 +9,14 @@ artifacts/
 *.p12
 update-access.bin*
 
+# Local development journals and captures are not distribution documentation.
+/docs/*/PLAN.md
+/docs/*/STATE.md
+/docs/*/DELIVERY.md
+/docs/*/screenshots/
+**/config.json*
+**/backups/
+**/clients/
+
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/

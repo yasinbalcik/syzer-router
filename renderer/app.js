@@ -790,13 +790,13 @@ function updateSettingsCard() {
   if (!window.api.updateState || window.api.browser) return null;
   const status = h('p', { class: 'small mut', role: 'status' }, 'Güncelleme bilgisi yükleniyor…');
   const token = h('input', { type: 'password', autocomplete: 'off', 'aria-label': 'GitHub güncelleme erişim anahtarı', placeholder: 'GitHub erişim anahtarı' });
-  const refresh = async () => { const state = await window.api.updateState(); status.textContent = `Sürüm ${state.version} · ${state.authorized ? 'Erişim anahtarı kayıtlı' : 'Erişim anahtarı yok'} · ${state.status}`; };
+  const refresh = async () => { const state = await window.api.updateState(); status.textContent = `Sürüm ${state.version} · ${state.authorized ? 'Özel erişim anahtarı kayıtlı' : 'Standart GitHub erişimi'} · ${state.status}`; };
   const run = async (button, fn) => { button.disabled = true; try { await fn(); await refresh(); } catch (error) { status.textContent = error.message; } finally { button.disabled = false; } };
   void refresh().catch(() => { status.textContent = 'Güncelleme bilgisi alınamadı.'; });
   return h('div', { class: 'card settings-card' }, h('h2', {}, 'Uygulama güncellemeleri'),
-    h('p', { class: 'small mut' }, 'Her açılışta özel GitHub deposu bir kez kontrol edilir. Yeni sürüm için indirme ve kurulum seçiminiz sorulur.'), status,
-    h('p', { class: 'small mut' }, 'GitHub hesabınızın yasinbalcik/syzer-router deposuna erişimi olmalı. Yalnız bu depo için Contents: Read-only izni olan fine-grained erişim anahtarı kullanın. Anahtar bu bilgisayarda Windows hesabınıza bağlı şifrelenir; yedeklere eklenmez.'),
-    h('label', {}, 'GitHub erişim anahtarı', token),
+    h('p', { class: 'small mut' }, 'Her açılışta Syzer Router GitHub deposundaki yayımlanmış sürümler kontrol edilir. Yeni sürüm için indirme ve kurulum seçiminiz sorulur.'), status,
+    h('p', { class: 'small mut' }, 'Herkese açık sürümler için GitHub hesabı veya anahtar gerekmez. Özel test döneminde, depoya erişimi olan hesabınızla yalnız bu depo için Contents: Read-only izinli fine-grained anahtar kullanabilirsiniz. Anahtar bu bilgisayarda Windows hesabınıza bağlı şifrelenir; yedeklere eklenmez.'),
+    h('label', {}, 'Özel test dönemi için GitHub erişim anahtarı (isteğe bağlı)', token),
     h('div', { class: 'row' },
       h('button', { class: 'b', onclick: e => run(e.currentTarget, async () => { if (!token.value.trim()) throw new Error('Önce erişim anahtarı girin.'); await window.api.saveUpdateAccess(token.value); token.value = ''; }) }, 'Erişimi kaydet'),
       h('button', { class: 'b', onclick: e => run(e.currentTarget, () => window.api.checkUpdates()) }, 'Şimdi kontrol et'),

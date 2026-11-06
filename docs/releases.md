@@ -1,59 +1,55 @@
-# Windows kurulumu ve özel GitHub güncellemeleri
+# Sürüm yayımlama
 
-Kaynak kodu ve kurulum dosyaları `yasinbalcik/syzer-router` özel deposundadır.
-Normal push yalnız testleri çalıştırır. `dist/` ve kurulum dosyaları Git'e eklenmez.
+Bu belge geliştiriciler içindir. Uygulamayı kullanmak için [README](../README.md) içindeki kurulum adımlarını izleyin.
 
-## Yeni sürüm yayımlama
+## Her uygulama sürümü için Release kaydı
 
-1. `npm version patch --no-git-tag-version` ile sürümü artırın (gerektiğinde minor/major).
-2. Değişiklikleri, `package.json` ve `package-lock.json` dahil commit edip `main` dalını gönderin.
-3. Sürümle aynı etiketi oluşturun: örneğin `git tag v0.1.1`, ardından `git push origin v0.1.1`.
-4. Windows release iş akışı testleri çalıştırır ve NSIS kurulumunu üretir. `.exe`, `.blockmap` ve `latest.yml` aynı **taslak** Release'e yüklenir.
-5. Kurulumu deneyin, sürüm notlarını ekleyin ve taslağı yayımlayın. Taslaklar ve ön sürümler normal güncelleme kanalında kullanılmaz.
+Her dağıtılan güncellemenin benzersiz bir sürümü, Git etiketi, değişiklik notu ve GitHub Release
+kaydı bulunmalıdır. Normal geliştirme commitleri ayrı sürüm sayılmaz. Kaynak kodu `main` dalına,
+kurulumlar aynı deponun Releases bölümüne gider; `.exe` dosyaları commit edilmez.
 
-Her sürüm için yeni etiket kullanın; yayımlanmış sürümün dosyalarını değiştirmeyin.
-`latest.yml` ve `.blockmap` dosyalarını silmeyin; güncelleme bunlara ihtiyaç duyar.
-İlk kurulum GitHub Releases üzerinden indirilir. Kullanıcının özel depoya erişimi olmalıdır.
+1. Değişiklikleri tamamlayın ve testleri çalıştırın.
+2. `npm version patch --no-git-tag-version` ile sürümü artırın; özellik sürümlerinde `minor` kullanın.
+3. `CHANGELOG.md` dosyasına yeni sürümün kullanıcıya etkisini anlatan bir bölüm ekleyin.
+4. Sürüm dosyaları, notlar ve değişiklikleri commit edin.
+5. Örneğin sürüm `0.1.2` ise `git tag -a v0.1.2 -m "Syzer Router 0.1.2"` oluşturun.
+6. `git push --atomic origin main refs/tags/v0.1.2` ile kodu ve etiketi birlikte gönderin.
 
-## Kullanıcının güncelleme erişimi
+Windows release iş akışı sürüm/etiket eşleşmesini ve değişiklik notunu doğrular;
+testleri ve gerçek Electron açılış kontrollerini çalıştırır; NSIS paketini oluşturur.
+`.exe`, `.blockmap` ve `latest.yml` tek Release'e yüklenir. Dosyalar yüklendikten sonra Release
+otomatik yayımlanır ve kurulu uygulamalar bunu sonraki kontrollerinde alabilir.
+Depo private iken Release de private kalır; bu işlem deponun görünürlüğünü değiştirmez.
 
-GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens yolundan
-yalnız `syzer-router` deposu için **Contents: Read-only** izinli anahtar oluşturun.
-Hesabın depoya erişmesi gerekir; erişim anahtarı kendi başına depo izni vermez.
-Anahtarı uygulamada Ayarlar → Uygulama güncellemeleri → Erişimi kaydet alanına girin.
-Kullanıcılara geliştiricinin anahtarını dağıtmayın. Süresi dolan/iptal edilen anahtarı yenileyin.
+Yayımlanmış bir sürümün etiketini veya dosyalarını değiştirmeyin; düzeltme için yeni sürüm çıkarın.
+`latest.yml` ve `.blockmap` dosyalarını silmeyin. Ön sürümler kararlı güncelleme kanalına alınmaz.
+GitHub'ın otomatik commit notlarına ek olarak `CHANGELOG.md` içindeki sürüm bölümü yayımlanır.
 
-Anahtar `userData/update-access.bin` içinde Electron safeStorage ile şifrelenir.
-Renderer'a geri verilmez, uygulama yedeklerine ve kurulum paketine dahil edilmez.
-Güncelleme ağı yalnız ana süreçte çalışır. Web/LAN arayüzünde güncelleme yetkilendirmesi yoktur.
-Uygulamaya veya kaynak koduna PAT/GH_TOKEN gömmeyin. Actions yalnız kendi geçici GITHUB_TOKEN'ını kullanır.
+## Private testten public dağıtıma geçiş
 
-Kurulu Windows uygulaması her süreç açılışında bir kez kontrol eder. Tepsiden pencereyi açmak
-yeni kontrol başlatmaz. Ayarlar'daki Şimdi kontrol et isteğe bağlı ek kontroldür.
-İnternet/izin hatası uygulamanın açılmasını engellemez; durum Ayarlar'da gösterilir.
-Yeni sürüm indirilmeden önce sorulur. İndirme sonrası yeniden başlatıp kurmak için tekrar sorulur;
-normal çıkışta sessiz kurulum yapılmaz. Daha sonra seçilirse bir sonraki kontrolde yeniden sunulur.
-Kurulum geçidi kısa süreli durdurur; kullanıcı aktif model isteklerini bitirdikten sonra kurmalıdır.
+Güncelleme adresi her iki dönemde de `yasinbalcik/syzer-router` deposudur.
+0.1.2 ve sonraki uygulamalar önce anahtarsız kontrol yapar; erişilemezse kaydedilmiş özel erişim
+anahtarını kullanır. Public olduktan sonra kayıtlı eski anahtar kullanılamasa bile açık sürümler
+anahtarsız alınabilir. 0.1.1 kurulumları önce özel erişimle 0.1.2 veya sonrasına güncellenmelidir.
 
-## Yerel paketleme ve veri koruma
+Private testte kullanıcı hesabının depoya erişimi ve yalnız bu depo için **Contents: Read-only**
+izinli fine-grained anahtarı gerekir. Geliştiricinin anahtarını kullanıcılara dağıtmayın.
+Anahtar Windows hesabına bağlı şifrelenir; kurulum, yedekler veya kaynak koduna girmez.
+Actions yalnız geçici `GITHUB_TOKEN` kullanır.
 
-`npm ci`, ardından `npm run dist:win` çalıştırın. Çıktı `dist/` klasöründedir.
-Paket yalnız `electron/`, `renderer/`, `src/`, uygulama metadatası ve çalışma zamanı bağımlılıklarını içerir.
-Testler, yerel veriler, `.env`, GitHub anahtarı ve geliştirici araçları pakete girmez.
-NSIS kullanıcı bazlı kurulum, masaüstü ve Başlat menüsü kısayolu oluşturur.
+Public geçiş ayrı bir işlemdir. Geçiş öncesinde tüm Git geçmişini, dokümanları, görselleri ve
+Release eklerini gözden geçirin. Bir dosyayı son committen silmek eski commitlerdeki kopyalarını silmez.
 
-Mevcut `syzer-router` uygulama adı sabittir; varsayılan veri yolu `%APPDATA%/syzer-router/data` olarak
-açıkça korunur. Kurulum dizini değişse bile hesaplar bu konumda kalır. `SYZER_DATA_DIR` geçerliliğini korur.
-Gelecekte veri şeması değişirse ayrıca yedekli veri geçişi gerekir.
+## Paketleme ve veri koruma
 
-Bu ilk yapılandırmada kod imzalama sertifikası tanımlı değildir. Windows kurulumda bilinmeyen
-yayıncı gösterebilir. SHA-512 dosya bütünlüğü kontrolü updater tarafından yapılır; Authenticode
-yayıncı doğrulaması için gelecekte sertifika ve CI imzalama kimlik bilgileri eklenmelidir.
+`npm ci` ve `npm run dist:win` ile yerel kurulum üretilebilir. Çıktı `dist/` altındadır.
+Paket yalnız uygulama kaynaklarını ve çalışma zamanı bağımlılıklarını içerir.
+Kullanıcı verileri, testler, geliştirme notları, ekran görüntüleri, `.env` ve geliştirici anahtarları dahil edilmez.
+Varsayılan kullanıcı profili `%APPDATA%/syzer-router/data` olarak korunur; `SYZER_DATA_DIR` desteklenir.
+Yeni veri şemaları gerektiğinde yedekli geçiş uygulanmalıdır.
 
-## Doğrulama
+İlk kurulumlar Authenticode sertifikasıyla imzalı değildir. SHA-512 bütünlük kontrolü updater
+tarafından yapılır. İmzalı dağıtım için sertifika ve CI imzalama kimlik bilgileri ayrıca tanımlanmalıdır.
 
-`npm test` güncelleme akışını sahte updater ile ve uygulamanın mevcut testleriyle doğrular.
-`npm run test:startup` gerçek Electron girişini geçici veri klasörüyle sınar.
-Tam uçtan uca güncelleme testi için özel depoda iki yayımlanmış sürüm gerekir: eski sürümü kurun,
-erişim anahtarını kaydedin, yeni sürümü yayımlayın, uygulamayı yeniden açın ve güncellemeyi kurun.
-Hesapları, bağlantıları ve şifreli anahtarı koruduğunu ayrıca kontrol edin.
+`npm test` ve `npm run test:startup` otomatik kontrollerdir. Tam sürümler arası kabul testi için
+eski kurulumu yeni yayımlanmış sürüme yükseltip hesapların, bağlantıların ve ayarların korunduğunu doğrulayın.
