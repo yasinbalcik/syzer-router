@@ -31,6 +31,8 @@ jobs:
       - name: Publish one release with all update assets
         shell: pwsh
         run: |
+          node scripts/release-notes.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Version release notes are required.' }
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $artifacts = @(Get-ChildItem -LiteralPath dist -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.blockmap' -or $_.Name -eq 'latest.yml' } | ForEach-Object FullName)
           if ($artifacts.Count -ne 3) { throw 'Expected installer, blockmap and latest.yml.' }

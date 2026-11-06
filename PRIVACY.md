@@ -6,7 +6,7 @@ kendi sağlayıcılarınızı, hesaplarınızı ve bağlantılarınızı ekleyin
 Windows'ta varsayılan veri klasörü `%APPDATA%/syzer-router/data` konumundadır.
 API anahtarları ve OAuth kimlik bilgileri yerel depoda şifrelenir. Ayarlar, bağlantılar,
 kota/kullanım sayaçları ve teşhis kayıtları da bu profilde saklanır.
-Kurulum klasörü ayrı olduğu için uygulama güncellemesi bu profili değiştirmez veya dağıtıma eklemez.
+Kurulum klasörü ayrı olduğu için uygulama güncellemesinde bu profil korunur; veriler dağıtıma eklenmez.
 
 Model isteğiniz ve gerekli yetkilendirme bilgisi seçtiğiniz sağlayıcıya gönderilir.
 Güncelleme kontrolü GitHub'daki uygulama sürümlerine bağlanır; sağlayıcı hesapları ve
