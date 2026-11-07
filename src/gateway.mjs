@@ -53,7 +53,7 @@ export class Gateway {
     for (const { provider, model } of targets) {
       try {
         const result = await this.pool.run(conn, provider, (account, adapter) =>
-          adapter.stream(toChat, model, account, { provider, fetch: this.pool.fetch, signal }), { signal, model });
+          adapter.stream(toChat, model, account, { provider, fetch: this.pool.fetch, signal, webBridge: this.pool.webBridge }), { signal, model });
         return { ...result, provider, model };
       } catch (err) {
         lastErr = err;
@@ -101,6 +101,8 @@ export class Gateway {
       res.on('close', () => { if (!res.writableFinished) controller.abort(); });
       req.on('aborted', () => controller.abort());
       try {
+        const bridgeUrl = new URL(req.url, 'http://localhost');
+        if (bridgeUrl.pathname.startsWith('/api/gemini-web/') && this.pool?.webBridge) return await this.pool.webBridge.handle(req, res, bridgeUrl, port);
         checkNetwork(req, port, this.store.get().allowLan);
         const url = new URL(req.url, `http://${host || 'localhost'}`);
         res.setHeader('x-content-type-options', 'nosniff');
@@ -153,7 +155,8 @@ export class Gateway {
       const { events, accountId, label, model, provider } = await this.open(conn, requested, toChat, { signal: controller.signal });
       Object.assign(context, { accountId, providerId: provider.id, model, phase: 'upstream' });
       this.devices?.update(context.deviceRequest, { accountId, providerId: provider.id, model });
-      const header = { 'x-syzer-account': label || accountId || '', 'x-syzer-provider': provider.id, 'x-syzer-model': model };
+      const accountHeader = label || accountId || '';
+      const header = { 'x-syzer-account': /[^\x20-\x7e]/.test(accountHeader) ? encodeURIComponent(accountHeader.toWellFormed()) : accountHeader, 'x-syzer-provider': provider.id, 'x-syzer-model': model };
       if (!stream) {
         const collected = await collectEvents(events);
         usage = collected.usage;
@@ -217,6 +220,7 @@ export function createServer(deps) {
   server.requestTimeout = 0;
   gw.attach = () => { gw._port = server.address().port; };
   server.on('listening', () => { gw._port = server.address().port; });
+  server.on('close', () => deps.pool?.webBridge?.close());
   server._gateway = gw;
   return server;
 }

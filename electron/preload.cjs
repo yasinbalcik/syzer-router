@@ -4,6 +4,7 @@ const call = (name, ...args) => ipcRenderer.invoke(name, ...args).then(r => { if
   throw error;
 });
 contextBridge.exposeInMainWorld('api', {
+  pairGeminiWeb: id => call('geminiWeb:pair', id), openGeminiWebExtension: () => call('geminiWeb:extension'),
   updateState: () => call('updates:state'), saveUpdateAccess: token => call('updates:access', token), checkUpdates: () => call('updates:check'),
   updateProvider: (id,input) => call('provider:settings',id,input),
   addKeys: (id, input) => call('keys:addBulk', id, input),

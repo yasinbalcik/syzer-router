@@ -9,6 +9,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
     "test:ui": "electron scripts/smoke-renderer.cjs",
+    "test:gemini-web": "electron scripts/smoke-gemini-web.cjs",
     "test:experience": "electron scripts/smoke-experience.cjs",
     "test:web": "electron scripts/smoke-web.cjs",
     "test:expansion": "electron scripts/smoke-expansion.cjs",

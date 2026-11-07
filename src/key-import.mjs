@@ -38,8 +38,8 @@ export function importKeys(manager, providerId, input = {}) {
 }
 
 export class BulkKeyImports {
-  constructor(manager, { timeoutMs = 10000, intervalMs = 500 } = {}) {
-    this.manager = manager; this.timeoutMs = timeoutMs; this.intervalMs = intervalMs; this.jobs = new Map();
+  constructor(manager, { timeoutMs = 10000, intervalMs = 500, modelIntervalMs = 3100 } = {}) {
+    this.manager = manager; this.timeoutMs = timeoutMs; this.intervalMs = intervalMs; this.modelIntervalMs = modelIntervalMs; this.jobs = new Map();
   }
   provider(id) {
     const p = this.manager.store.get().providers.find(p => p.id === id);
@@ -55,7 +55,7 @@ export class BulkKeyImports {
     const counts = { valid: 0, invalid: 0, unverified: 0, duplicates: 0 };
     for (const row of job.results) counts[row.status === 'duplicate' ? 'duplicates' : row.status]++;
     return { id: job.id, state: job.state, total: job.total, processed: job.results.length, ...counts,
-      source: job.source, modelTested: false, timeoutMs: this.timeoutMs, intervalMs: this.intervalMs, results: job.results.map(r => ({ ...r })) };
+      source: job.source, modelCheckRequired: endpoint(job.provider).kind === 'openrouter', modelTested: job.results.some(r => r.modelTested), timeoutMs: this.timeoutMs, intervalMs: endpoint(job.provider).kind === 'openrouter' ? Math.max(this.intervalMs, this.modelIntervalMs) : this.intervalMs, results: job.results.map(r => ({ ...r })) };
   }
   status(id) { return this.snapshot(this.get(id)); }
   expire(job) {
@@ -134,6 +134,47 @@ export class BulkKeyImports {
       return { status: valid ? 'valid' : 'unverified', code: 200, verification, reason: valid ? 'Anahtar kimliği doğrulandı (HTTP 200); model isteği denenmedi.' : 'Beklenen API yanıtı alınamadı.' };
     } catch { return { status: 'unverified', reason: signal.aborted ? 'İstek zaman aşımına uğradı veya durduruldu.' : 'Ağ veya yanıt hatası; yeniden kontrol edin.' }; }
   }
+  async probeModel(job, apiKey) {
+    this.unchanged(job);
+    const url = `${job.provider.baseUrl.replace(/\/+$/, '')}/chat/completions`, model = 'openrouter/free';
+    const signal = AbortSignal.any([job.controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+    const checked = (status, httpStatus, reason) => ({ status, code: httpStatus, reason, modelTested: true,
+      verification: { status: status === 'valid' ? 'authenticated' : status, checkedAt: Date.now(), endpoint: url, httpStatus, modelTested: true, model, reason } });
+    try {
+      const response = await this.manager.fetch(url, { method: 'POST', redirect: 'error', cache: 'no-store', signal,
+        headers: adapters[job.provider.type].headers(job.provider, { secret: { apiKey } }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Say OK.' }], max_tokens: 8, stream: false }) });
+      const body = await response.json().catch(() => null);
+      // Never persist raw upstream text: it can contain credentials or request content.
+      if (response.status === 401) return checked('invalid', 401, 'Sağlayıcı model isteğinde anahtarı reddetti (401).');
+      if (response.status === 403 && /inference is blocked on this account/i.test(String(body?.error?.message || ''))) {
+        return checked('invalid', 403, 'OpenRouter bu hesapta model kullanımını engellemiş. Anahtar kabul edilmedi; hesap sahibi OpenRouter desteğiyle iletişime geçmeli.');
+      }
+      if (!response.ok || body?.error) {
+        const result = checked('unverified', response.status, response.status === 429 ? 'Model testi istek sınırına takıldı (429); daha sonra yeniden kontrol edin.' : `Gerçek model isteği doğrulanamadı (HTTP ${response.status}); anahtar kabul edilmedi.`);
+        const retry = response.headers.get('retry-after');
+        result.retryMs = retry ? Math.max(0, /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()) : 5000;
+        return result;
+      }
+      const valid = body?.choices?.some(c => c.message?.role === 'assistant' && ['stop', 'length'].includes(c.finish_reason) &&
+        (typeof c.message.content === 'string' || typeof c.message.reasoning === 'string' || typeof c.message.reasoning_content === 'string'));
+      return checked(valid ? 'valid' : 'unverified', response.status, valid ? 'Anahtar kimliği ve gerçek model yanıtı doğrulandı (openrouter/free).' : 'Beklenen model yanıtı alınamadı; anahtar kabul edilmedi.');
+    } catch {
+      return checked('unverified', null, signal.aborted ? 'Model testi zaman aşımına uğradı veya durduruldu; anahtar kabul edilmedi.' : 'Model testinde ağ veya yanıt hatası; anahtar kabul edilmedi.');
+    }
+  }
+  async verifyForSave(provider, apiKey) {
+    const target = endpoint(provider);
+    if (target.kind !== 'openrouter') return null;
+    const job = { providerId: provider.id, provider, signature: signature(provider), controller: new AbortController() };
+    const control = await this.request(job, controlCredential(provider), target);
+    if (control.status !== 'invalid' && ![401, 403].includes(control.code)) throw new RouterError(400, 'Doğrulama güvenilir değil; anahtar kaydedilmedi.');
+    let result = await this.request(job, apiKey, target);
+    if (result.status === 'valid') result = await this.probeModel(job, apiKey);
+    if (result.status !== 'valid') throw new RouterError(400, result.reason);
+    this.unchanged(job);
+    return result.verification;
+  }
   finishRemaining(job, reason) {
     const done = new Set(job.results.map(r => r.line));
     for (const entry of job.entries) if (!done.has(entry.line)) job.results.push({ line: entry.line, status: 'unverified', reason });
@@ -158,14 +199,16 @@ export class BulkKeyImports {
           try{entry.apiKey=validateApiKey(job.provider,secret.apiKey);}catch(error){job.results.push({line:entry.line,status:'invalid',reason:error.message});continue;}
         }catch{job.results.push({line:entry.line,status:'unverified',reason:'Yerel anahtar çözülemedi; yeniden deneyin.'});continue;}
       }
-      const result = await this.request(job, entry.apiKey, target);
+      let result = await this.request(job, entry.apiKey, target);
+      if (result.status === 'valid' && target.kind === 'openrouter' && job.state === 'checking') result = await this.probeModel(job, entry.apiKey);
       if(job.source==='saved')delete entry.apiKey;
       if (job.state !== 'checking') return;
       entry.verified = result.status === 'valid';
       entry.verification = result.verification;
-      job.results.push({ line: entry.line, status: result.status, reason: result.reason });
+      job.results.push({ line: entry.line, status: result.status, reason: result.reason, modelTested: !!result.modelTested });
       if (result.code === 429 && result.retryMs > 30000) { this.finishRemaining(job, 'Sağlayıcı uzun bekleme istedi; daha sonra yeniden kontrol edin.'); break; }
-      const waitMs = result.code === 429 ? Math.max(this.intervalMs, result.retryMs || 5000) : this.intervalMs;
+      const intervalMs = target.kind === 'openrouter' ? Math.max(this.intervalMs, this.modelIntervalMs) : this.intervalMs;
+      const waitMs = result.code === 429 ? Math.max(intervalMs, result.retryMs || 5000) : intervalMs;
       if (job.results.length < job.total && waitMs > 0) await delay(waitMs, undefined, { signal: job.controller.signal });
     }
     if (job.state === 'checking') { job.state = 'ready'; this.expire(job); }

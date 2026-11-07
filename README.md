@@ -25,6 +25,7 @@ Kurulum henüz kod imzalama sertifikası taşımadığından Windows bilinmeyen 
 4. Gerekirse birden fazla hesabı öncelik sırasıyla seçin veya sağlayıcılar arasında **Yedek zinciri** oluşturun.
 
 Sağlayıcı hesabı, abonelik, bakiye ve model erişimi kullanıcı tarafından sağlanır.
+OpenRouter anahtarları eklenirken veya değiştirilirken kimlik sorgusunun ardından `openrouter/free` ile 8 token sınırında gerçek model testi yapılır. Yalnızca başarılı model yanıtı veren anahtarlar kabul edilir; hesapta model kullanımı engelliyse anahtar reddedilir, geçici hatalarda doğrulanamadı sayılır. Test ücretsiz model istek kotasından kullanır. Kayıtlı anahtarlar **Sağlayıcılar → Bu sayfayı kontrol et / Tümünü kontrol et** ile yeniden denetlenebilir; sonuçlar kaydedildiğinde reddedilen anahtarlar yönlendirmede kullanılmaz. Bu test diğer modellere erişimi veya hesap bakiyesini garanti etmez.
 Uygulama kapatıldığında yerel geçit durur; pencereyi kapatma menüsünden sistem tepsisinde çalıştırmayı seçebilirsiniz.
 
 ## Otomatik güncelleme
@@ -42,6 +43,7 @@ Depo public olduğunda bu sürüm ve sonrasındaki kurulumlar anahtarsız kontro
 ## Özellikler
 
 - Birden fazla sağlayıcı, API anahtarı ve desteklenen OAuth hesapları.
+- [Gemini Web köprüsü](docs/gemini-web-bridge/README.md): Chrome/Edge'deki mevcut Gemini üyeliğini deneysel sağlayıcı olarak bağlama.
 - Hesap önceliği, kota/limit durumunda hesap geçişi ve yedek model zincirleri.
 - OpenAI Chat Completions, Responses ve Anthropic Messages uyumlu yerel geçit.
 - Bağlantıya özel anahtarlar, cihaz erişimi, yerel ağdan yönetim ve model kullanımı.

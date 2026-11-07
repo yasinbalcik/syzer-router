@@ -8,10 +8,12 @@ import googleOauth from './google-oauth.mjs';
 import deepseekAccount from './deepseek-account.mjs';
 import kimi from './kimi.mjs';
 import copilot from './copilot.mjs';
-export const adapters = { openai, 'openai-responses': responses, 'grok-responses': grok, 'codex-responses': codex, 'google-code-assist': googleOauth, 'deepseek-account': deepseekAccount, kimi, copilot, anthropic, gemini };
+import geminiWeb from './gemini-web.mjs';
+export const adapters = { openai, 'openai-responses': responses, 'grok-responses': grok, 'codex-responses': codex, 'google-code-assist': googleOauth, 'deepseek-account': deepseekAccount, 'gemini-web': geminiWeb, kimi, copilot, anthropic, gemini };
 
 // Hazır sağlayıcı şablonları: API anahtarı veya OAuth / PKCE.
 export const templates = [
+  { id: 'gemini-web', name: 'Gemini Web (Deneysel köprü)', type: 'gemini-web', baseUrl: 'https://gemini.google.com', oauthNote: 'Chrome/Edge eklentisiyle ayrı bir Gemini sekmesini bağlayın. Web üyeliğiniz ve sekmede seçtiğiniz model kullanılır. Resmi API değildir; metin ve deneysel araç çağrıları desteklenir, token/kota ölçümü yoktur.' },
   { id: 'kimi', name: 'Kimi Code (OAuth)', type: 'kimi', baseUrl: 'https://api.kimi.ai/coding/v1', oauthMode: 'kimi', oauthNote: 'Kimi hesabınızla cihaz kodunu onaylayın. Global (.ai) veya Çin (.com) hesabınızı giriş penceresinde seçin; Kimi Code erişimi gerekir.' },
   { id: 'github-copilot', name: 'GitHub Copilot (OAuth)', type: 'copilot', baseUrl: 'https://api.githubcopilot.com', oauthMode: 'copilot', oauthNote: 'GitHub hesabınızla cihaz kodunu onaylayın. GitHub girişi sonrasında Copilot model erişimi ayrıca doğrulanır; uygun Copilot planı veya kurum izni gerekir.' },
   { id: 'antigravity', name: 'Antigravity (Google OAuth)', type: 'google-code-assist', baseUrl: 'https://daily-cloudcode-pa.googleapis.com', oauthMode: 'antigravity', oauthNote: 'Google hesabınızla tarayıcıda giriş yapın. Antigravity erişimi ve hesap kurulumunun tamamlanmış olması gerekir.' },

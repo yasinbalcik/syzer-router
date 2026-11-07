@@ -1,5 +1,12 @@
 # Sürüm geçmişi
 
+## Yayımlanmamış değişiklikler
+
+- Gemini Web üyeliğini Chrome/Edge eklentisi üzerinden bağlayan deneysel sağlayıcı eklendi. Ayrı tarayıcı sekmesi, eşleştirme, iptal ve metin üzerinden araç çağrısı desteği içerir.
+- Gemini Web araç yanıtları korumalı JSON kod bloğunda işlenir; bozuk çağrılar başarılı sohbet yanıtı sayılmaz.
+- OpenRouter anahtarları eklenirken ve değiştirilirken kimlik sorgusuna ek olarak gerçek ücretsiz model isteğiyle doğrulanır. Model kullanımı engellenmiş hesaplar reddedilir; geçici hatalar ayrı gösterilir.
+- Türkçe hesap adlarının HTTP yanıt başlıklarında hata oluşturması düzeltildi.
+
 ## [0.1.2] - 2026-11-06
 
 - README ve kurulum belgeleri uygulamayı ilk kez indirecek kullanıcılar için düzenlendi.

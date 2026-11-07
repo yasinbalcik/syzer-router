@@ -1,6 +1,7 @@
 # Kaynak kodundan çalıştırma
 
 Geliştirme ortamı için Node.js 22 veya üzeri ve npm gerekir.
+Gemini Web araç zincirinin Python dosyası yazma/çalıştırma testleri için `python` komutuyla erişilebilen Python 3 de gerekir. Uygulamanın kendisi Python gerektirmez.
 
 ```powershell
 npm ci
@@ -13,6 +14,7 @@ Kurulum `.exe`si kullanan son kullanıcıların bu adımları uygulaması gerekm
 ```powershell
 npm test
 npm run test:startup
+npm run test:gemini-web
 npm run dist:win
 ```
 

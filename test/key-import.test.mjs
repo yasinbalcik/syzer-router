@@ -7,7 +7,7 @@ function fixture({ fetch, provider, timeoutMs = 30, intervalMs = 2 } = {}) {
   let writes=0, encryptions=0; const calls=[];
   const store={get:()=>data,decryptSecret:async value=>JSON.parse(value),encryptSecret:async value=>{encryptions++;return JSON.stringify(value);},update(fn){const task=chain.then(()=>{data=fn(structuredClone(data));writes++;});chain=task.catch(()=>{});return task;}};
   const manager={store,fetch:async(url,options)=>{calls.push({url,options,at:Date.now()});if(fetch)return fetch(url,options);return options.headers.authorization?.includes('syzer-invalid-') ? new Response(null,{status:401}) : Response.json({data:[{id:'model'}]});}};
-  manager.keyImports=new BulkKeyImports(manager,{timeoutMs,intervalMs});
+  manager.keyImports=new BulkKeyImports(manager,{timeoutMs,intervalMs,modelIntervalMs:0});
   return {manager,calls,stats:()=>({writes,encryptions})};
 }
 async function preview(manager,input) {
@@ -80,7 +80,7 @@ test('cancellation aborts the active request, blocks premature/repeated saves an
   const cancelled=manager.keyImports.cancel(job.id);await manager.keyImports.get(job.id).done;
   assert.equal(cancelled.state,'cancelled');assert.equal(cancelled.unverified,2);assert.equal(manager.keyImports.get(job.id).entries.length,0);
   await assert.rejects(save(manager,job),{status:409});
-  manager.fetch=async(_url,{headers})=>headers.authorization?.includes('syzer-invalid-')?new Response(null,{status:401}):Response.json({data:{label:'ok'}});
+  manager.fetch=async(_url,{headers})=>headers.authorization?.includes('syzer-invalid-')?new Response(null,{status:401}):Response.json(_url.endsWith('/chat/completions') ? {choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]} : {data:{label:'ok'}});
   const next=await preview(manager,'other');assert.equal(next.valid,1);
 });
 
@@ -93,14 +93,14 @@ test('concurrent commits deduplicate at the atomic write and changed providers i
 });
 
 test('429 respects Retry-After; long pauses leave remaining credentials unverified',async()=>{
-  const {manager,calls}=fixture({provider:{balance:'openrouter'},intervalMs:1,fetch:async(url,{headers})=>headers.authorization.includes('syzer-invalid-')?new Response(null,{status:401}):headers.authorization==='Bearer limited' ? new Response(null,{status:429,headers:{'retry-after':'0.02'}}) : Response.json({data:{label:'ok'}})});
+  const {manager,calls}=fixture({provider:{balance:'openrouter'},intervalMs:1,fetch:async(url,{headers})=>headers.authorization.includes('syzer-invalid-')?new Response(null,{status:401}):headers.authorization==='Bearer limited' ? new Response(null,{status:429,headers:{'retry-after':'0.02'}}) : Response.json(url.endsWith('/chat/completions') ? {choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]} : {data:{label:'ok'}})});
   const job=await preview(manager,'limited\ngood');assert.equal(job.unverified,1);assert.equal(job.valid,1);
   assert.ok(calls[2].at-calls[1].at>=19);
   manager.fetch=async()=>new Response(null,{status:429,headers:{'retry-after':'120'}});
   const long=await preview(manager,'one\ntwo');assert.equal(long.unverified,2);assert.equal(long.valid,0);
 });
 
-test('provider probes use correct read-only endpoints, authentication headers and prohibit redirects',async()=>{
+test('provider probes use correct identity endpoints, authentication headers and prohibit redirects',async()=>{
   const cases=[
     [{baseUrl:'https://openrouter.ai/api/v1'},'sk-or-v1-'+'a'.repeat(64),'/api/v1/key','authorization',{data:{label:'test',limit_remaining:0}}],
     [{baseUrl:'https://api.deepseek.com/v1'},'sk-'+'a'.repeat(32),'/user/balance','authorization',{is_available:false,balance_infos:[]}],
@@ -108,9 +108,9 @@ test('provider probes use correct read-only endpoints, authentication headers an
     [{baseUrl:'https://generativelanguage.googleapis.com/v1beta',type:'gemini'},'AIza'+'a'.repeat(35),'/v1beta/models?pageSize=1','x-goog-api-key',{models:[]}],
   ];
   for(const [provider,key,path,header,body] of cases){
-    const {manager,calls}=fixture({provider,fetch:async(url,{headers})=>headers[header]===(header==='authorization'?'Bearer '+key:key)?Response.json(body):new Response(null,{status:401})});
+    const {manager,calls}=fixture({provider,fetch:async(url,{headers})=>headers[header]===(header==='authorization'?'Bearer '+key:key)?Response.json(url.endsWith('/chat/completions') ? {choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]} : body):new Response(null,{status:401})});
     const job=await preview(manager,key);assert.equal(job.valid,1);
-    const last=calls.at(-1);assert.ok(last.url.endsWith(path));assert.ok(last.options.headers[header].includes(key));assert.equal(last.options.redirect,'error');assert.equal(last.options.method,'GET');assert.ok(!last.url.includes(key));
+    const last=calls.find(c=>c.options.headers[header]===(header==='authorization'?'Bearer '+key:key));assert.ok(last.url.endsWith(path));assert.ok(last.options.headers[header].includes(key));assert.equal(last.options.redirect,'error');assert.equal(last.options.method,'GET');assert.ok(!last.url.includes(key));
   }
 });
 
@@ -151,4 +151,74 @@ test('failed saved-key rechecks record uncertainty or rejection while preserving
   const job=await preview(manager,{accountIds:['old']});assert.equal(job.invalid,1);
   await save(manager,job);assert.equal(manager.store.get().accounts.old.apiKeyVerification.status,'invalid');
   assert.ok(manager.store.get().accounts.old);
+});
+
+const modelReply = () => Response.json({choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]});
+function openRouterFixture(modelFetch, options={}) {
+  return fixture({...options,provider:{balance:'openrouter'},fetch:async(url,opts)=>{
+    if(opts.headers.authorization.includes('syzer-invalid-'))return new Response(null,{status:401});
+    return url.endsWith('/key') ? Response.json({data:{label:'accepted'}}) : modelFetch(url,opts);
+  }});
+}
+
+test('OpenRouter HTTP 200 identity is insufficient: only a real completion allows import',async()=>{
+  const {manager,calls}=openRouterFixture(async(_url,{headers})=>headers.authorization==='Bearer usable' ? modelReply() :
+    Response.json({error:{code:403,message:'Inference is blocked on this account. Please contact support@openrouter.ai.'}},{status:403}));
+  const job=await preview(manager,'blocked\nusable');
+  assert.equal(job.valid,1);assert.equal(job.invalid,1);assert.equal(job.modelTested,true);assert.equal(job.modelCheckRequired,true);
+  assert.match(job.results[0].reason,/model kullanımını engellemiş/);
+  const probes=calls.filter(c=>c.options.method==='POST');assert.equal(probes.length,2);
+  for(const {url,options} of probes){
+    assert.ok(url.endsWith('/chat/completions'));assert.equal(options.redirect,'error');
+    assert.deepEqual(JSON.parse(options.body),{model:'openrouter/free',messages:[{role:'user',content:'Say OK.'}],max_tokens:8,stream:false});
+  }
+  const result=await save(manager,job);assert.equal(result.added,1);assert.equal(result.invalid,1);
+  const account=Object.values(manager.store.get().accounts).find(a=>a.id!=='old');
+  assert.equal(JSON.parse(account.secret).apiKey,'usable');assert.equal(account.apiKeyVerification.modelTested,true);
+});
+
+test('OpenRouter rejects auth and account blocks but keeps temporary or model-specific failures unverified',async()=>{
+  for(const [response,status] of [
+    [()=>new Response(null,{status:401}),'invalid'],
+    [()=>Response.json({error:{message:'Inference is blocked on this account. secret must not escape'}},{status:403}),'invalid'],
+    [()=>Response.json({error:{message:'Model not permitted secret must not escape'}},{status:403}),'unverified'],
+    [()=>new Response(null,{status:402}),'unverified'],
+    [()=>new Response(null,{status:429,headers:{'retry-after':'120'}}),'unverified'],
+    [()=>new Response(null,{status:503}),'unverified'],
+    [()=>Response.json({data:{label:'identity is not a completion'}}),'unverified'],
+    [()=>Response.json({choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}],error:{message:'hidden failure'}}),'unverified'],
+    [()=>{throw new TypeError('secret must not escape');},'unverified'],
+  ]){
+    const {manager}=openRouterFixture(response);const job=await preview(manager,'candidate');
+    assert.equal(job.valid,0);assert.equal(job[status],1);assert.equal(job.results[0].modelTested,true);
+    assert.ok(!JSON.stringify(job).includes('secret must not escape'));assert.equal((await save(manager,job)).added,0);
+  }
+});
+
+test('saved OpenRouter account blocks persist rejection and can recover only after a successful model test',async()=>{
+  let blocked=true;
+  const {manager}=openRouterFixture(()=>blocked ? Response.json({error:{message:'Inference is blocked on this account.'}},{status:403}) : modelReply());
+  const job=await preview(manager,{accountIds:['old']});await save(manager,job);
+  const rejected=manager.store.get().accounts.old.apiKeyVerification;
+  assert.equal(rejected.status,'invalid');assert.equal(rejected.httpStatus,403);assert.equal(rejected.modelTested,true);
+  assert.ok(manager.store.get().accounts.old.secret);
+  blocked=false;await save(manager,await preview(manager,{accountIds:['old']}));
+  assert.equal(manager.store.get().accounts.old.apiKeyVerification.status,'authenticated');
+  assert.equal(manager.store.get().accounts.old.apiKeyVerification.modelTested,true);
+});
+
+test('OpenRouter model test obeys timeout and cancellation without accepting a key',async()=>{
+  const pending=async(_url,{signal})=>new Promise((resolve,reject)=>{
+    const keepAlive=setInterval(()=>{},1000);
+    signal.addEventListener('abort',()=>{clearInterval(keepAlive);reject(signal.reason);},{once:true});
+  });
+  const {manager}=openRouterFixture(pending,{timeoutMs:20});
+  const timed=await preview(manager,'candidate');assert.equal(timed.unverified,1);assert.equal(timed.valid,0);
+  assert.match(timed.results[0].reason,/zaman aşımı/);
+  let started;const active=new Promise(resolve=>{started=resolve;});
+  const next=openRouterFixture((url,opts)=>{started();return pending(url,opts);},{timeoutMs:1000});
+  const job=await next.manager.keyImports.start('p',{text:'candidate'});await active;
+  next.manager.keyImports.cancel(job.id);await next.manager.keyImports.get(job.id).done;
+  assert.equal(next.manager.keyImports.status(job.id).valid,0);
+  await assert.rejects(save(next.manager,job),{status:409});
 });

@@ -16,6 +16,8 @@ import { networkView } from './network.mjs';
 import { importKeys, keyFingerprint, MAX_BULK_KEYS, BulkKeyImports } from './key-import.mjs';
 import { validateApiKey } from './api-key-validation.mjs';
 import { providerOptions } from './provider-options.mjs';
+import { randomBytes } from 'node:crypto';
+import { GeminiWebBridge } from './gemini-web-bridge.mjs';
 
 const slugify = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || newId();
 
@@ -80,7 +82,7 @@ export class Manager {
     const quota=provider?.balance==='openrouter' && a.quota?.balance && a.quota.source!=='openrouter' ? {...a.quota,balance:null,keyLimit:a.quota.balance,note:'Önceki anahtar limiti verisi; hesap bakiyesi doğrulanmadı.'} : a.quota;
     return { id: a.id, providerId: a.providerId, label: a.label, enabled: a.enabled !== false, priority: a.priority || 0,
       createdAt: a.createdAt, lastUsed: a.lastUsed, stats: a.stats || { requests: 0, input: 0, output: 0 },
-      quota: quota || null, modelVerification:a.modelVerification || null, apiKeyVerification: a.apiKeyVerification || null, hint: a.hint || '', authType: a.authType || 'apikey', expiresAt: a.expiresAt, projectId: a.projectId, region: a.region,
+      quota: quota || null, webBridge: provider?.type === 'gemini-web' ? this.pool.webBridge?.view(a.id) : undefined, modelVerification:a.modelVerification || null, apiKeyVerification: a.apiKeyVerification || null, hint: a.hint || '', authType: a.authType || 'apikey', expiresAt: a.expiresAt, projectId: a.projectId, region: a.region,
       blocked: u && u.until > now ? { until: u.until, reason: u.reason } : null };
   }
 
@@ -137,6 +139,7 @@ export class Manager {
 
   async removeProvider(id) {
     this.oauth.cancelProvider(id);
+    for (const account of Object.values(this.store.get().accounts)) if (account.providerId === id) this.pool.webBridge?.revoke(account.id);
     await this.store.update(d => {
       const accounts = { ...d.accounts };
       for (const a of Object.values(d.accounts)) if (a.providerId === id) delete accounts[a.id];
@@ -155,6 +158,12 @@ export class Manager {
   }
 
   // ---- hesaplar / API anahtarları
+  async pairGeminiWeb(providerId) {
+    if (!this.store.get().providers.some(p => p.id === providerId && p.type === 'gemini-web')) throw new RouterError(400, 'Gemini Web sağlayıcısı seçin.');
+    const token = 'syz_bridge_' + randomBytes(32).toString('hex');
+    const accountId = await this.addKey(providerId, { apiKey: token, label: 'Gemini Web tarayıcı oturumu' });
+    return { accountId, token };
+  }
   addKeys(providerId, input) { return importKeys(this, providerId, input); }
   startKeyImport(providerId, input) { return this.keyImports.start(providerId, input); }
   keyImportStatus(id) { return this.keyImports.status(id); }
@@ -165,10 +174,12 @@ export class Manager {
     if (!provider) throw new RouterError(404, 'Sağlayıcı bulunamadı.');
     if (provider.oauth) throw new RouterError(400, 'Bu sağlayıcıya OAuth ile giriş yapın.');
     apiKey = validateApiKey(provider, apiKey);
+    if (provider.type === 'gemini-web' && !/^syz_bridge_[a-f0-9]{64}$/.test(apiKey)) throw new RouterError(400, 'Gemini Web için Tarayıcıyı eşleştir düğmesini kullanın.');
+    const verification = await this.keyImports.verifyForSave(provider, apiKey);
     const id = newId('acc_');
     const secret = await this.store.encryptSecret({ apiKey: apiKey.trim() });
     const count = Object.values(d.accounts).filter(a => a.providerId === providerId).length;
-    const account = { id, providerId, label: label || `${provider.name} #${count + 1}`, enabled: true, priority, hint, secret, keyFingerprint: keyFingerprint(apiKey.trim()), createdAt: Date.now() };
+    const account = { id, providerId, label: label || `${provider.name} #${count + 1}`, enabled: true, priority, hint, secret, ...(verification ? { apiKeyVerification: verification } : {}), keyFingerprint: keyFingerprint(apiKey.trim()), createdAt: Date.now() };
     await this.store.update(dd => ({ ...dd, accounts: { ...dd.accounts, [id]: account } }));
     this.pool.refreshQuota(id).catch(() => {});
     return id;
@@ -182,6 +193,7 @@ export class Manager {
       for (const k of allow) if (k in patch) next[k] = patch[k];
       return { ...d, accounts: { ...d.accounts, [id]: next } };
     });
+    if (patch.enabled === false) this.pool.webBridge?.revoke(id);
   }
 
   async rotateKey(id, apiKey) {
@@ -191,13 +203,15 @@ export class Manager {
     const provider = data.providers.find(p => p.id === account.providerId);
     if (!provider) throw new RouterError(404, 'Sağlayıcı bulunamadı.');
     apiKey = validateApiKey(provider, apiKey);
+    const verification = await this.keyImports.verifyForSave(provider, apiKey);
     const secret = await this.store.encryptSecret({ apiKey: apiKey.trim() });
-    await this.store.update(d => { if (!d.accounts[id]) throw new RouterError(404, 'Hesap bulunamadı.'); const usage={...d.usage};delete usage[id];return { ...d,usage,accounts: { ...d.accounts, [id]: { ...d.accounts[id], secret, keyFingerprint: keyFingerprint(apiKey.trim()), apiKeyVerification:null,modelVerification:null, quota:null } } }; });
+    await this.store.update(d => { if (!d.accounts[id]) throw new RouterError(404, 'Hesap bulunamadı.'); const usage={...d.usage};delete usage[id];return { ...d,usage,accounts: { ...d.accounts, [id]: { ...d.accounts[id], secret, keyFingerprint: keyFingerprint(apiKey.trim()), apiKeyVerification:verification,modelVerification:null, quota:null } } }; });
     this.pool._decrypted.delete(id);
     return this.pool.refreshQuota(id);
   }
 
   async removeAccount(id) {
+    this.pool.webBridge?.revoke(id);
     await this.store.update(d => { const a = { ...d.accounts }, u = { ...d.usage }; delete a[id]; delete u[id]; return { ...d, accounts: a, usage: u }; });
     this.pool._decrypted.delete(id);
   }
@@ -370,6 +384,7 @@ export async function createApp({ dir, fetch = globalThis.fetch, now } = {}) {
   }
   const { Pool } = await import('./pool.mjs');
   const pool = new Pool({ store, adapters, fetch, now });
+  pool.webBridge = new GeminiWebBridge({ store, pool, now });
   const manager = new Manager({ store, pool, dir, fetch });
   return { store, pool, manager, adapters };
 }

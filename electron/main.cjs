@@ -114,6 +114,8 @@ function ipc() {
   handle('provider:add', i => m().addProvider(i));
   handle('provider:remove', id => m().removeProvider(id));
   handle('provider:models', id => m().fetchModels(id));
+  handle('geminiWeb:pair', id => m().pairGeminiWeb(id));
+  handle('geminiWeb:extension', () => shell.openPath(app.isPackaged ? path.join(process.resourcesPath, 'gemini-web-bridge') : path.join(__dirname, '..', 'browser-extension', 'gemini-web')));
   handle('oauth:start', async (pid, input) => {
     const result = await m().startOAuth(pid, input);
     try { await shell.openExternal(result.authorizationUrl); }

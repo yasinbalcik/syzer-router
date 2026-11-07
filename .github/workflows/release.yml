@@ -16,6 +16,9 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
       - name: Validate version tag
         shell: pwsh
         run: |
@@ -26,6 +29,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:startup
+      - run: npm run test:gemini-web
       - name: Build installer
         run: npm run dist:win
       - name: Publish one release with all update assets

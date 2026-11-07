@@ -31,7 +31,7 @@ if (!window.api) {
     const copied = document.execCommand('copy'); input.remove();
     if (!copied) throw new Error('Kopyalanamadı. Alanı seçip elle kopyalayın.');
   }
-  const methods = ['state', 'saveDevice', 'removeDevice', 'exportBackup', 'importBackup', 'addProvider', 'removeProvider', 'fetchModels', 'addKey', 'updateKey', 'rotateKey', 'removeKey', 'checkKey', 'checkAll', 'saveConnection', 'removeConnection', 'testConnection', 'shareConnection', 'saveCombo', 'removeCombo', 'setLan', 'setNotifications'];
+  const methods = ['pairGeminiWeb', 'state', 'saveDevice', 'removeDevice', 'exportBackup', 'importBackup', 'addProvider', 'removeProvider', 'fetchModels', 'addKey', 'updateKey', 'rotateKey', 'removeKey', 'checkKey', 'checkAll', 'saveConnection', 'removeConnection', 'testConnection', 'shareConnection', 'saveCombo', 'removeCombo', 'setLan', 'setNotifications'];
   window.api = Object.fromEntries(methods.map(name => [name, (...args) => call(name, ...args)]));
   window.api.checkSetup = i => call('checkSetup', i);
   window.api.addKeys = (id, input) => call('addKeys', id, input);

@@ -45,8 +45,9 @@ function fixture() {
   const store = { get: () => data, encryptSecret: async secret => { encryptions++; return JSON.stringify(secret); }, decryptSecret: async secret => JSON.parse(secret), update: async fn => { data = fn(structuredClone(data)); writes++; } };
   const pool = { now: Date.now, refreshQuota: async () => {}, _decrypted: new Map() };
   const validKeys=new Set(Array.from({length:MAX_BULK_KEYS},(_,i)=>routerKey(i+1)));
-  const manager = new Manager({ store, pool, dir: '.', fetch: async (_url,{headers}) => validKeys.has(headers.authorization?.slice(7)) ? Response.json({data:{label:'test'}}) : new Response(null,{status:401}) });
+  const manager = new Manager({ store, pool, dir: '.', fetch: async (url,{headers}) => validKeys.has(headers.authorization?.slice(7)) ? Response.json(url.endsWith('/chat/completions') ? {choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]} : {data:{label:'test'}}) : new Response(null,{status:401}) });
   manager.keyImports.intervalMs = 0;
+  manager.keyImports.modelIntervalMs = 0;
   return { manager, stats: () => ({ writes, encryptions }) };
 }
 
@@ -64,7 +65,8 @@ test('single add and rotation enforce the same provider validation before any en
   manager.store.get().usage[id]={reason:'auth',until:Date.now()+3600000};
   await manager.rotateKey(id, routerKey(2));
   assert.equal((await manager.store.decryptSecret(manager.store.get().accounts[id].secret)).apiKey, routerKey(2));
-  assert.equal(manager.store.get().accounts[id].apiKeyVerification,null);
+  assert.equal(manager.store.get().accounts[id].apiKeyVerification.status,'authenticated');
+  assert.equal(manager.store.get().accounts[id].apiKeyVerification.modelTested,true);
   assert.equal(manager.store.get().accounts[id].quota,null);
   assert.equal(manager.store.get().usage[id],undefined);
   await assert.rejects(manager.rotateKey('missing', routerKey(3)), { status: 404 });
@@ -80,6 +82,20 @@ test('bulk skips a malformed format and previews valid keys before encryption or
   assert.deepEqual(stats(), { writes: 0, encryptions: 0 });
   assert.equal(Object.keys(manager.store.get().accounts).length, 0);
   assert.equal((await importKeys(manager, 'p', { validationId: job.id })).added, 1);
+});
+
+test('OpenRouter single add and rotation reject blocked accounts before encryption and preserve existing credentials', async () => {
+  const {manager,stats}=fixture();
+  const id=await manager.addKey('p',{apiKey:routerKey(1)});
+  const before=JSON.stringify(manager.store.get()),counts=stats();
+  manager.fetch=async(url,{headers})=>{
+    if(headers.authorization!=='Bearer '+routerKey(2))return new Response(null,{status:401});
+    return url.endsWith('/key') ? Response.json({data:{label:'valid identity'}}) :
+      Response.json({error:{message:'Inference is blocked on this account. Please contact support@openrouter.ai.'}},{status:403});
+  };
+  await assert.rejects(manager.addKey('p',{apiKey:routerKey(2)}),error=>error.status===400 && /model kullanımını engellemiş/.test(error.message));
+  await assert.rejects(manager.rotateKey(id,routerKey(2)),error=>error.status===400 && /model kullanımını engellemiş/.test(error.message));
+  assert.equal(JSON.stringify(manager.store.get()),before);assert.deepEqual(stats(),counts);
 });
 
 test('696 keys and the 1000-key boundary import atomically; overflow leaves storage unchanged', async () => {

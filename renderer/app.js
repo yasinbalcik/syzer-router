@@ -125,6 +125,7 @@ function diagnosticsPage() {
 
 // ------------------------------------------------------------------ Sağlayıcılar
 function quotaText(a) {
+  if (a.webBridge) return h('span', { class: `badge ${a.webBridge.connected ? 'ok' : 'warn'}`, title: a.webBridge.modelLabel || 'Gerçek modeli Gemini sekmesinde seçin' }, !a.enabled ? 'Kapalı' : a.webBridge.connected ? 'Tarayıcı bağlı' : 'Tarayıcı bağlı değil');
   const q = a.quota;
   if (a.apiKeyVerification?.status === 'invalid') return h('span', { class: 'badge bad', title: a.apiKeyVerification.reason }, 'Anahtar reddedildi');
   if(a.modelVerification?.status==='denied')return h('span',{class:'badge warn',title:`${a.modelVerification.model}: HTTP ${a.modelVerification.httpStatus} · ${fmt(a.modelVerification.checkedAt)}`},'Son model isteği reddedildi');
@@ -142,7 +143,7 @@ function quotaText(a) {
   }
   const fractions = (q?.buckets || []).map(b => b.remainingFraction).filter(n => typeof n === 'number' && Number.isFinite(n));
   if (fractions.length) { const remaining = Math.round(Math.max(0, Math.min(1, Math.min(...fractions))) * 100); return h('span', { class: `badge ${remaining ? 'ok' : 'warn'}`, title: 'Sorgulanan model kotalarındaki en düşük kalan oran' }, `Kalan %${remaining}`); }
-  if (a.apiKeyVerification?.status === 'authenticated') return h('span', { class: 'badge', title: `Kimlik kontrolü: ${fmt(a.apiKeyVerification.checkedAt)}. Model isteği denenmedi.` }, 'Kimlik doğrulandı');
+  if (a.apiKeyVerification?.status === 'authenticated') return h('span', { class: 'badge', title: `Kontrol: ${fmt(a.apiKeyVerification.checkedAt)}. ${a.apiKeyVerification.modelTested ? "Gerçek model yanıtı doğrulandı." : "Model isteği denenmedi."}` }, a.apiKeyVerification.modelTested ? 'Model yanıtı doğrulandı' : 'Kimlik doğrulandı');
   if (a.apiKeyVerification?.status === 'unverified') return h('span', { class: 'badge warn', title: a.apiKeyVerification.reason }, 'Doğrulanamadı');
   return h('span', { class: 'badge' }, a.authType === 'oauth' ? 'Kullanım bilinmiyor' : 'Kontrol edilmedi');
 }
@@ -163,19 +164,19 @@ function providers() {
         h('select',{'aria-label':`${p.name}: sayfa seç`,onchange:e=>changePage(Number(e.target.value))},Array.from({length:pages},(_,i)=>h('option',{value:i,selected:i===page},`${i+1} / ${pages}`))),
         h('button',{class:'b',disabled:page===pages-1,'aria-label':`${p.name}: sonraki sayfa`,onclick:()=>changePage(page+1)},'Sonraki →')));
     const card = h('div', { class: 'card', 'data-provider-id':p.id },
-      h('header', {class:'provider-header'}, h('div', {}, h('h2', { title: p.baseUrl }, p.name), h('div', { class: 'mut small' }, `${p.accounts.length} hesap · ${p.oauth ? 'Abonelik / OAuth' : 'API anahtarı'}`), h('div', { class: 'mut small mono' }, p.baseUrl)),
+      h('header', {class:'provider-header'}, h('div', {}, h('h2', { title: p.baseUrl }, p.name), h('div', { class: 'mut small' }, `${p.accounts.length} hesap · ${p.type==='gemini-web' ? 'Deneysel tarayıcı köprüsü' : p.oauth ? 'Abonelik / OAuth' : 'API anahtarı'}`), h('div', { class: 'mut small mono' }, p.baseUrl)),
         h('div', { class: 'row' },
           h('button', { class: 'b', onclick: () => modelsDialog(p) }, 'Modeller'),
-          !p.oauth ? h('button',{class:'b',onclick:()=>providerSettingsDialog(p)},'API ayarları') : null,
-          h('button', { class: 'b', onclick: () => p.oauth ? oauthDialog(p) : keyDialog(p) }, googleProvider(p) ? 'Yeni Google hesabı ekle' : p.oauth ? oauthLabel(p) : '+ API anahtarı'),
-          !p.oauth ? h('button', {class:'b',onclick:()=>bulkKeyDialog(p)},'Toplu anahtar ekle') : null,
+          !p.oauth && p.type!=='gemini-web' ? h('button',{class:'b',onclick:()=>providerSettingsDialog(p)},'API ayarları') : null,
+          h('button', { class: 'b', onclick: () => p.type==='gemini-web' ? geminiWebDialog(p) : p.oauth ? oauthDialog(p) : keyDialog(p) }, p.type==='gemini-web' ? 'Tarayıcıyı eşleştir' : googleProvider(p) ? 'Yeni Google hesabı ekle' : p.oauth ? oauthLabel(p) : '+ API anahtarı'),
+          !p.oauth && p.type!=='gemini-web' ? h('button', {class:'b',onclick:()=>bulkKeyDialog(p)},'Toplu anahtar ekle') : null,
           h('button', { class: 'b d', onclick: () => confirm(`"${p.name}" ve anahtarları silinsin mi?`) && act(() => window.api.removeProvider(p.id), 'Silindi') }, 'Sil'))));
     if (!p.accounts.length) card.append(h('div', { class: 'mut small' }, 'Henüz hesap yok.'));
-    if (!p.oauth && p.accounts.length) card.append(h('div',{class:'row between account-pagination'},h('span',{class:'small mut'},'Kimlik kontrolü, model yanıtını veya kullanılabilir bakiyeyi garanti etmez.'),S.capabilities?.savedKeyValidation ? h('div',{class:'row'},h('button',{class:'b',onclick:()=>bulkKeyDialog(p,{accountIds:visible.filter(a=>a.authType!=='oauth').map(a=>a.id)})},'Bu sayfayı kontrol et'),h('button',{class:'b',onclick:()=>bulkKeyDialog(p,{accountIds:p.accounts.filter(a=>a.authType!=='oauth').map(a=>a.id)})},`Tümünü kontrol et (${num(p.accounts.length)})`)) : null));
+    if (!p.oauth && p.type!=='gemini-web' && p.accounts.length) card.append(h('div',{class:'row between account-pagination'},h('span',{class:'small mut'},openRouterValidation(p) ? 'OpenRouter kabulü için kimlik kontrolü ve ücretsiz gerçek model testi gerekir.' : 'Kimlik kontrolü, model yanıtını veya kullanılabilir bakiyeyi garanti etmez.'),S.capabilities?.savedKeyValidation ? h('div',{class:'row'},h('button',{class:'b',onclick:()=>bulkKeyDialog(p,{accountIds:visible.filter(a=>a.authType!=='oauth').map(a=>a.id)})},'Bu sayfayı kontrol et'),h('button',{class:'b',onclick:()=>bulkKeyDialog(p,{accountIds:p.accounts.filter(a=>a.authType!=='oauth').map(a=>a.id)})},`Tümünü kontrol et (${num(p.accounts.length)})`)) : null));
     if (p.accounts.length > providerPageSize) card.append(pager());
     visible.forEach((a, index) => {const i=offset+index;card.append(h('div', { class: 'acct', 'data-account-id':a.id },
       h('span', { class: 'n' }, String(i + 1).padStart(2, '0')),
-      h('div', {}, h('div', {}, h('b', {}, a.label), a.authType === 'oauth' ? h('span', { class: 'badge' }, 'OAuth') : null), h('div', { class: 'mut small' }, `${num(a.stats.requests)} başarılı istek · ${num(a.stats.input + a.stats.output)} token · son: ${fmt(a.lastUsed)}`), a.authType!=='oauth' ? h('div',{class:'mut small',title:a.apiKeyVerification?.endpoint},a.apiKeyVerification?.checkedAt ? `Kimlik kontrolü: ${fmt(a.apiKeyVerification.checkedAt)}${a.apiKeyVerification.httpStatus ? ' · HTTP '+a.apiKeyVerification.httpStatus : ''} · Model testi içermez` : 'Kaydedilmiş kimlik kontrolü yok') : null),
+      h('div', {}, h('div', {}, h('b', {}, a.label), a.authType === 'oauth' ? h('span', { class: 'badge' }, 'OAuth') : null), h('div', { class: 'mut small' }, `${num(a.stats.requests)} başarılı istek · ${num(a.stats.input + a.stats.output)} token · son: ${fmt(a.lastUsed)}`), a.authType!=='oauth' && p.type!=='gemini-web' ? h('div',{class:'mut small',title:a.apiKeyVerification?.endpoint},a.apiKeyVerification?.checkedAt ? `Kimlik kontrolü: ${fmt(a.apiKeyVerification.checkedAt)}${a.apiKeyVerification.httpStatus ? ' · HTTP '+a.apiKeyVerification.httpStatus : ''} · ${a.apiKeyVerification.modelTested ? 'Gerçek model testi yapıldı' : 'Model testi içermez'}` : 'Kaydedilmiş kimlik kontrolü yok') : null),
       h('button', { class: `account-note${a.hint ? '' : ' mut'}`, title: a.hint || 'Bu hesaba not ekle', 'aria-label': `${a.label}: notu düzenle`, onclick: () => accountNoteDialog(a) },
         h('span', { class: 'small' }, a.hint || '+ Not ekle…')),
       quotaText(a),
@@ -184,7 +185,7 @@ function providers() {
         h('button', { class: 'b', title: 'Öncelik: aşağı', onclick: () => act(() => window.api.updateKey(a.id, { priority: (a.priority || 0) - 1 })) }, '↓'),
         h('button', { class: 'b', onclick: () => quotaDialog(a.id) }, 'Kullanım'),
         h('button', { class: 'b', onclick: () => act(() => window.api.updateKey(a.id, { enabled: !a.enabled })) }, a.enabled ? 'Kapat' : 'Aç'),
-        h('button', { class: 'b', onclick: () => a.authType === 'oauth' ? oauthDialog(p, a) : rotateDialog(a) }, a.authType === 'oauth' ? 'Yeniden giriş' : 'Anahtarı değiştir'),
+        p.type!=='gemini-web' ? h('button', { class: 'b', onclick: () => a.authType === 'oauth' ? oauthDialog(p, a) : rotateDialog(a) }, a.authType === 'oauth' ? 'Yeniden giriş' : 'Anahtarı değiştir') : null,
         h('button', { class: 'b d', onclick: () => confirm('Anahtar silinsin mi?') && act(() => window.api.removeKey(a.id)) }, 'Sil')),
       quotaPanel(a)));});
     if (p.accounts.length > providerPageSize) card.append(pager());
@@ -289,7 +290,7 @@ function addProviderDialog() {
     ['openai', 'ChatGPT / OpenAI', ['codex-oauth', 'openai', 'codex']],
     ['claude', 'Claude', ['claude-oauth', 'claude']],
     ['grok', 'Grok', ['grok-oauth', 'xai']],
-    ['google', 'Google / Gemini', ['antigravity', 'gemini']],
+    ['google', 'Google / Gemini', ['antigravity', 'gemini-web', 'gemini']],
     ['deepseek', 'DeepSeek', ['deepseek-oauth', 'deepseek']],
     ['kimi', 'Kimi', ['kimi']], ['github', 'GitHub Copilot', ['github-copilot']],
     ['openrouter', 'OpenRouter', ['openrouter']], ['nvidia', 'NVIDIA NIM', ['nvidia']],
@@ -301,7 +302,7 @@ function addProviderDialog() {
     .map(([id, label, ids]) => ({ id, label, templates: ids.map(id => S.templates.find(t => t.id === id)).filter(Boolean) })).filter(g => g.templates.length);
   const labels = { 'codex-oauth': 'Codex · OAuth', openai: 'API · Sohbet modelleri', codex: 'API · Codex / Responses',
     'claude-oauth': 'Claude · OAuth', claude: 'Anthropic API', 'grok-oauth': 'Grok · OAuth', xai: 'xAI API',
-    antigravity: 'Antigravity · Google OAuth', gemini: 'Gemini API', 'deepseek-oauth': 'Hesap girişi · OAuth',
+    'gemini-web': 'Gemini Web · Deneysel tarayıcı köprüsü', antigravity: 'Antigravity · Google OAuth', gemini: 'Gemini API', 'deepseek-oauth': 'Hesap girişi · OAuth',
     'custom-openai': 'OpenAI uyumlu API', 'custom-anthropic': 'Anthropic uyumlu API' };
   const brand = h('select', { 'aria-label': 'Sağlayıcı' }, groups.map(g => h('option', { value: g.id, 'data-templates': g.templates.map(t => t.id).join(' ') }, g.label)));
   const methods = h('fieldset', { class: 'provider-methods' });
@@ -319,8 +320,8 @@ function addProviderDialog() {
   const advanced = h('details', { class: 'provider-advanced' }, h('summary', {}, 'Bağlantı ayarları'), h('div', {}, h('label', {}, 'API adresi', url), oauthFields,config.node));
   const fill = t => {
     templateId = t.id; name.value = t.name; url.value = t.baseUrl;
-    url.readOnly = !!t.oauthMode && t.oauthMode !== 'pkce'; oauthFields.hidden = t.oauthMode !== 'pkce';
-    config.node.hidden=!!t.oauthMode;
+    url.readOnly = t.type === 'gemini-web' || !!t.oauthMode && t.oauthMode !== 'pkce'; oauthFields.hidden = t.oauthMode !== 'pkce';
+    config.node.hidden=!!t.oauthMode || t.type === 'gemini-web';
     advanced.open = t.id.startsWith('custom');
     note.textContent = t.oauthNote || (t.oauthMode ? 'Hesabınızı tarayıcıdan bağlayın. Sağlayıcıyı ekledikten sonra giriş yapabilirsiniz.' : 'Sağlayıcıyı ekledikten sonra API anahtarınızı bağlayabilirsiniz.');
   };
@@ -329,7 +330,7 @@ function addProviderDialog() {
     methods.replaceChildren(h('legend', {}, 'Bağlantı yöntemi'), ...group.templates.map((t, index) => {
       const radio = h('input', { type: 'radio', name: 'provider-method', value: t.id, checked: index === 0, onchange: () => fill(t) });
       return h('label', { class: 'provider-method' }, radio, h('span', {}, h('b', {}, labels[t.id] || (t.oauthMode ? 'OAuth ile giriş' : 'API anahtarı')),
-        h('span', { class: 'mut small' }, t.id.startsWith('custom') ? 'Kendi servis adresinizle bağlanın' : t.oauthMode ? 'Hesabınızla giriş yapın' : 'API anahtarınızla bağlanın')));
+        h('span', { class: 'mut small' }, t.id.startsWith('custom') ? 'Kendi servis adresinizle bağlanın' : t.type === 'gemini-web' ? 'Mevcut Gemini web oturumuyla bağlanın' : t.oauthMode ? 'Hesabınızla giriş yapın' : 'API anahtarınızla bağlanın')));
     }));
     fill(group.templates[0]);
   };
@@ -397,16 +398,37 @@ function oauthDialog(p, account) {
   d.addEventListener('close', onClose);
 }
 
+function geminiWebDialog(p) {
+  const token=h('input',{type:'password',readonly:true,class:'mono','aria-label':'Gemini Web eşleştirme anahtarı'});
+  const address=h('input',{readonly:true,value:`http://127.0.0.1:${S.port || 20138}`,class:'mono','aria-label':'Gemini Web köprü adresi'});
+  const status=h('p',{class:'small mut',role:'status'},'Yeni eşleştirme ayrı bir tarayıcı hesabı kaydı oluşturur. Anahtar yalnız bu köprüye erişir; Google parolanız ve çerezleriniz tarayıcıda kalır.');
+  const d=dialog('Gemini Web köprüsünü bağla',h('div',{},
+    h('p',{},'Chrome/Edge → Uzantılar → Geliştirici modu → Paketlenmemiş öğe yükle ile gemini-web eklenti klasörünü seçin.'),
+    h('p',{},'Eklentiden ayrı bir Gemini sekmesi açın, hesabınızla giriş yapıp Argon veya kullanmak istediğiniz modeli seçin. Eşleştirme anahtarını ve adresi eklentiye girip Bağlan düğmesine basın.'),
+    h('p',{class:'small mut'},'Bu sekme yalnız köprüye ait olmalı: her istek yeni sohbet açar. Yanıtlar Gemini web geçmişinde kalabilir. API modeli gemini-web/browser-selected olur. Araç çağrıları metin üzerinden deneysel olarak çevrilir; resim/dosya ve gerçek token ölçümü desteklenmez.'),
+    h('label',{},'Köprü adresi',address),h('label',{},'Eşleştirme anahtarı (yalnız oluşturulduğunda gösterilir)',token),status),dialogNode=>[
+      closeBtn(dialogNode),
+      window.api.openGeminiWebExtension ? h('button',{class:'b',onclick:()=>act(()=>window.api.openGeminiWebExtension())},'Eklenti klasörünü aç') : null,
+      h('button',{class:'b',onclick:()=>token.value ? act(()=>window.api.copy(token.value),'Eşleştirme anahtarı kopyalandı') : toast('Önce eşleştirme oluşturun.')},'Anahtarı kopyala'),
+      h('button',{class:'b p',onclick:async e=>{const button=e.currentTarget;button.disabled=true;try{const pair=await window.api.pairGeminiWeb(p.id);token.value=pair.token;status.textContent='Anahtar oluşturuldu. Eklentiye kopyalayın; eski bir eşleştirmeyi kaldırmak için ilgili tarayıcı hesabını silin.';await load();}catch(error){status.textContent=error.message;button.disabled=false;}}},'Eşleştirme oluştur'),
+    ]);
+  d.querySelector('.actions').classList.add('gemini-web-actions');
+}
+
+function openRouterValidation(p) {
+  try { return p.balance === 'openrouter' || new URL(p.baseUrl).hostname === 'openrouter.ai'; }
+  catch { return p.balance === 'openrouter'; }
+}
 function keyDialog(p) {
   const label = h('input', { placeholder: `${p.name} #${p.accounts.length + 1}` }), key = h('input', { type: 'password', class: 'mono', autocomplete: 'off', placeholder: 'API anahtarı' });
-  dialog(`${p.name}: API anahtarı ekle`, h('div', {}, h('label', {}, 'Ad', label), h('label', {}, 'API anahtarı', key), h('p', { class: 'mut small' }, 'Anahtar bu bilgisayarda şifreli saklanır ve arayüzde bir daha gösterilmez.')),
+  dialog(`${p.name}: API anahtarı ekle`, h('div', {}, h('label', {}, 'Ad', label), h('label', {}, 'API anahtarı', key), h('p', { class: 'mut small' }, 'Anahtar bu bilgisayarda şifreli saklanır ve arayüzde bir daha gösterilmez.' + (openRouterValidation(p) ? ' Kaydedilmeden önce ücretsiz bir gerçek model isteğiyle test edilir; test ücretsiz istek kotasından kullanır.' : ''))),
     d => [closeBtn(d), h('button', { class: 'b p', onclick: async e => { const button = e.currentTarget; button.disabled = true; try { await window.api.addKey(p.id, { label: label.value, apiKey: key.value }); d.close(); await load(); toast('Anahtar eklendi'); } catch (err) { toast(err.message); } finally { button.disabled = false; } } }, 'Ekle')]);
 }
 function bulkKeyDialog(p, {accountIds} = {}) {
   if (!S.capabilities?.bulkKeyValidation || !window.api.startKeyImport) { toast('Toplu anahtar kontrolü için programı tepsiden Çık ile kapatıp yeniden açın.'); return; }
   const prefix=h('input',{placeholder:p.name,'aria-label':'Toplu anahtar ad öneki'});
   const text=h('textarea',{rows:10,class:'mono',autocomplete:'off',spellcheck:'false','aria-label':'Toplu API anahtarları',placeholder:'sk-birinci-anahtar\nsk-ikinci-anahtar\nİş hesabı | sk-ucuncu-anahtar'});
-  const existing=Array.isArray(accountIds);
+  const existing=Array.isArray(accountIds), modelCheck=openRouterValidation(p);
   const status=h('p',{class:'small mut',role:'status','aria-live':'polite'}), progress=h('progress',{class:'bulk-key-progress',max:1,value:0,'aria-label':'Anahtar kontrol ilerlemesi'});
   const rows=h('div',{class:'small mut bulk-key-results'}), details=h('details',{},h('summary',{},'Hatalı ve doğrulanamayan satırlar'),rows);
   let jobId=null,timer,closed=false,busy=false,saving=false,saved=false,version=0,cancelling;
@@ -418,7 +440,7 @@ function bulkKeyDialog(p, {accountIds} = {}) {
     save.disabled=busy || result.state!=='ready' || (!existing && !result.valid) || saved;
     save.textContent=existing ? 'Kontrol sonuçlarını kaydet' : result.valid ? `${num(result.valid)} doğrulanan anahtarı ekle` : 'Doğrulanan anahtarları ekle';
     start.textContent='Yeniden kontrol et';progress.max=result.total || 1;progress.value=result.processed;
-    status.textContent=`${busy?'Kontrol ediliyor':'Kimlik kontrolü tamamlandı'}: ${num(result.processed)}/${num(result.total)} · ${num(result.valid)} kimlik doğrulandı · ${num(result.invalid)} hatalı · ${num(result.unverified)} doğrulanamadı · ${num(result.duplicates)} tekrar. Model yanıtı test edilmedi. İstek zaman aşımı ${result.timeoutMs/1000} sn, istek aralığı ${result.intervalMs/1000} sn.`;
+    status.textContent=`${busy?'Kontrol ediliyor':result.modelCheckRequired?'Model kontrolü tamamlandı':'Kimlik kontrolü tamamlandı'}: ${num(result.processed)}/${num(result.total)} · ${num(result.valid)} ${result.modelCheckRequired?'model yanıtı doğrulandı':'kimlik doğrulandı'} · ${num(result.invalid)} hatalı · ${num(result.unverified)} doğrulanamadı · ${num(result.duplicates)} tekrar. ${result.modelCheckRequired?'Kabul için ücretsiz gerçek model testi gerekir.':'Model yanıtı test edilmedi.'} İstek zaman aşımı ${result.timeoutMs/1000} sn, istek aralığı ${result.intervalMs/1000} sn.`;
     const issues=result.results.filter(r=>r.status==='invalid' || r.status==='unverified');
     rows.replaceChildren(...issues.slice(0,50).map(r=>h('p',{},`${r.line}. satır: ${r.reason}`)));
     if(issues.length>50) rows.append(h('p',{},`İlk 50 satır gösteriliyor; toplam ${num(issues.length)} sorunlu satır.`));
@@ -449,14 +471,14 @@ function bulkKeyDialog(p, {accountIds} = {}) {
     try {
       const result=await window.api.addKeys(p.id,{validationId:jobId});jobId=null;saved=true;text.value='';
       save.textContent=existing?'Sonuçlar kaydedildi':'Anahtarlar eklendi';
-      status.textContent=`${existing?num(result.updated)+' hesabın kontrol sonucu kaydedildi':num(result.added)+' anahtar eklendi'} · ${num(result.invalid)} hatalı · ${num(result.unverified)} doğrulanamadı · ${num(result.duplicates)} tekrar atlandı. Model yanıtı test edilmedi.`;
-      await load();toast(existing?'Kimlik kontrol sonuçları kaydedildi.':`${result.added} doğrulanan anahtar eklendi.`);
+      status.textContent=`${existing?num(result.updated)+' hesabın kontrol sonucu kaydedildi':num(result.added)+' anahtar eklendi'} · ${num(result.invalid)} hatalı · ${num(result.unverified)} doğrulanamadı · ${num(result.duplicates)} tekrar atlandı. ${modelCheck?'Yalnızca gerçek model testi başarılı anahtarlar kabul edildi.':'Model yanıtı test edilmedi.'}`;
+      await load();toast(existing?'Anahtar kontrol sonuçları kaydedildi.':`${result.added} doğrulanan anahtar eklendi.`);
     } catch(err){status.textContent=err.message;if(!saved){save.disabled=false;start.disabled=false;text.disabled=false;prefix.disabled=false;}}
     finally{saving=false;close.disabled=false;}
   }},existing?'Kontrol sonuçlarını kaydet':'Doğrulanan anahtarları ekle');
   const close=h('button',{class:'b',onclick:()=>d.close()},'Kapat');
   text.addEventListener('input',updateCount);prefix.addEventListener('input',updateCount);updateCount();
-  const d=dialog(`${p.name}: ${existing?'kayıtlı anahtar kontrolü':'toplu API anahtarı'}`,h('div',{},h('p',{class:'small mut'},existing?`Bu sayfadaki ${accountIds.length} kayıtlı anahtar sağlayıcıdan yeniden sorgulanacak. Anahtarlar gösterilmez; kontrol sonucu kaydedildiğinde hesaplar silinmez veya kapatılmaz.`:'Her satıra bir anahtar veya Ad | anahtar yapıştırın. Hatalı satırlar ve tekrarlar otomatik atlanır. Önce sağlayıcıdan kontrol edin, sonra doğrulanan anahtarları ekleyin.'),!existing?h('label',{},'Ad öneki (isteğe bağlı)',prefix):null,!existing?h('label',{},'Anahtarlar',text):null,h('p',{class:'small mut'},'Anahtar kimliği sağlayıcıdan sorgulanır; model üretim isteği gönderilmez. Başarılı kimlik kontrolü, bakiye veya model erişimi garantisi değildir. Gerçek model yanıtını denemek için bağlantıda yalnızca bu anahtarı seçip bağlantı testini çalıştırın.'),progress,status,details),()=>[close,stop,start,save]);
+  const d=dialog(`${p.name}: ${existing?'kayıtlı anahtar kontrolü':'toplu API anahtarı'}`,h('div',{},h('p',{class:'small mut'},existing?`Bu sayfadaki ${accountIds.length} kayıtlı anahtar sağlayıcıdan yeniden sorgulanacak. Anahtarlar gösterilmez; kontrol sonucu kaydedildiğinde hesaplar silinmez. Reddedilen anahtarlar yönlendirmede kullanılmaz.`:'Her satıra bir anahtar veya Ad | anahtar yapıştırın. Hatalı satırlar ve tekrarlar otomatik atlanır. Önce sağlayıcıdan kontrol edin, sonra doğrulanan anahtarları ekleyin.'),!existing?h('label',{},'Ad öneki (isteğe bağlı)',prefix):null,!existing?h('label',{},'Anahtarlar',text):null,h('p',{class:'small mut'},modelCheck ? 'Anahtar kimliği sorgulanır, ardından openrouter/free ile 8 token sınırında gerçek model isteği gönderilir. Bu test ücretsiz model istek kotasından kullanır. Engellenmiş hesaplar reddedilir; geçici hatalar doğrulanamadı sayılır. Yalnızca model testi başarılı anahtarlar eklenir. Bu sonuç diğer modellere erişim veya bakiye garantisi değildir.' : 'Anahtar kimliği sağlayıcıdan sorgulanır; model üretim isteği gönderilmez. Başarılı kimlik kontrolü, bakiye veya model erişimi garantisi değildir. Gerçek model yanıtını denemek için bağlantıda yalnızca bu anahtarı seçip bağlantı testini çalıştırın.'),progress,status,details),()=>[close,stop,start,save]);
   d.querySelector('.actions').classList.add('bulk-key-actions');
   const onCancel=e=>{if(saving)e.preventDefault();};d.addEventListener('cancel',onCancel);
   const onClose=()=>{if(d.open)return;closed=true;version++;cancelJob();text.value='';d.removeEventListener('close',onClose);d.removeEventListener('cancel',onCancel);};d.addEventListener('close',onClose);

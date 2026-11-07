@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><title>Syzer · Gemini Web</title><link rel="stylesheet" href="popup.css"></head>
+<body><h1>Gemini Web köprüsü</h1>
+<p>Önce ayrı bir Gemini sekmesi açın; giriş yapıp kullanacağınız modeli seçin. Bu sekmedeki sohbet her istekte yenilenir.</p>
+<button id="open">Ayrı Gemini sekmesi aç</button><p id="tab">Sekme seçilmedi</p>
+<form id="form">
+<label>Köprü adresi<input id="origin" value="http://127.0.0.1:20138" required></label>
+<label>Eşleştirme anahtarı<input id="token" type="password" autocomplete="off" required></label>
+<label>Beklenen model etiketi (isteğe bağlı)<input id="model" placeholder="Örn. Argon veya Pro"></label>
+<p>Model etiketi girerseniz sekmenin model düğmesinde bu adın bulunması gerekir. Köprü erişim hakkı sağlamaz. Token sayısı bilinmez.</p>
+<button type="submit">Bağlan</button><button id="stop" type="button">Bağlantıyı kes</button>
+</form><p id="status" role="status"></p><script src="popup.js"></script></body></html>

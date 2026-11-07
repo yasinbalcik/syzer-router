@@ -25,6 +25,7 @@ export function webHandler({ manager, store }, getPort) {
       if (!body || !Array.isArray(body.args) || body.args.length > 4) throw new RouterError(400, 'Geçersiz işlem.');
       const port = getPort(), m = manager;
       const actions = {
+        pairGeminiWeb: id => m.pairGeminiWeb(id),
         updateProvider: (id,input) => m.updateProvider(id,input),
         addKeys: (id, input) => m.addKeys(id, input),
         startKeyImport: (id, input) => m.startKeyImport(id, input),

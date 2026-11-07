@@ -15,6 +15,7 @@ function fakeProvider() {
     const auth = (req.headers.authorization || '').replace('Bearer ', '');
     let bodyStr = ''; for await (const c of req) bodyStr += c;
     state.calls.push({ path: req.url, auth, body: bodyStr ? JSON.parse(bodyStr) : null });
+    if (req.url === '/v1/key') return auth.startsWith('syzer-invalid-') ? send(res, 401, {error:{message:'Invalid key'}}) : send(res, 200, {data:{label:'fixture'}});
     if (req.url.startsWith('/v1/models')) return send(res, 200, { data: state.models.map(id => ({ id })) });
     if (req.url.includes('/user/balance')) return send(res, 200, { is_available: true, balance_infos: [{ total_balance: '12.50', currency: 'USD' }] });
     if (req.url === '/v1/responses') {
@@ -33,6 +34,7 @@ function fakeProvider() {
       return;
     }
     if (req.url === '/v1/chat/completions') {
+      if (JSON.parse(bodyStr).stream === false) return send(res, 200, {choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]});
       if (state.mode === 'slow') {
         res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'partial' } }] })}\n\n`);
         const timer = setTimeout(() => res.end('data: [DONE]\n\n'), 10000); res.on('close', () => clearTimeout(timer)); return;
@@ -137,6 +139,8 @@ test('connection-selected accounts fail over in saved order, exclude other accou
   const b = await app.manager.addKey('deepseek', { label: 'Backup', apiKey: 'key-2', priority: 10 });
   const excluded = await app.manager.addKey('deepseek', { label: 'Not selected', apiKey: 'excluded', priority: 100 });
   const foreign = await app.manager.addKey('openrouter', { apiKey: 'foreign', priority: 200 });
+  assert.equal(app.store.get().accounts[foreign].apiKeyVerification.modelTested, true);
+  provider.state.calls.length = 0; // Routing assertions start after key validation.
   const id = await app.manager.addConnection({ name: 'Ordered', slug: 'ordered', defaultModel: 'deepseek/deepseek-chat', accountIds: [a, b] });
   const conn = app.store.get().connections.find(c => c.id === id);
   assert.deepEqual(app.pool.accountOrder(conn, 'deepseek'), [a, b], 'explicit order overrides global priorities');
