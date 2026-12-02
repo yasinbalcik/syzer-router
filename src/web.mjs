@@ -7,13 +7,16 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
   ['/bridge.js', ['bridge.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']],
   ['/chat.js', ['chat.js', 'text/javascript']], ['/chat.css', ['chat.css', 'text/css']],
+  ['/insights-sharing.js', ['insights-sharing.js', 'text/javascript']],
+  ['/workspace.js', ['workspace.js', 'text/javascript']], ['/design.css', ['design.css', 'text/css']],
 ]);
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const json = (res, value) => { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); };
 
-export function webHandler({ manager, store }, getPort) {
+export function webHandler({ manager, store }, getPort, publicOnly = false) {
   return async (req, res, url) => {
     const path = url.pathname;
+    if (publicOnly && !/^\/chat\/[a-zA-Z0-9_-]+$/.test(path) && !['/chat.js', '/chat.css'].includes(path)) return false;
     if (path === '/api/manage') {
       if (req.method !== 'POST') throw new RouterError(405, 'Yalnız POST.');
       if (!same((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), store.get().webKey)) throw new RouterError(401, 'Web yönetim anahtarı geçersiz. Masaüstünde Ayarlar bölümünden kopyalayın.');
@@ -25,6 +28,8 @@ export function webHandler({ manager, store }, getPort) {
       if (!body || !Array.isArray(body.args) || body.args.length > 4) throw new RouterError(400, 'Geçersiz işlem.');
       const port = getPort(), m = manager;
       const actions = {
+        capacityReport: filters => m.capacityReport(filters), clearMeasurements: () => m.clearMeasurements(),
+        saveShare: input => m.saveShare(input), renewShare: id => m.renewShare(id),
         pairGeminiWeb: id => m.pairGeminiWeb(id),
         updateProvider: (id,input) => m.updateProvider(id,input),
         addKeys: (id, input) => m.addKeys(id, input),
@@ -34,7 +39,15 @@ export function webHandler({ manager, store }, getPort) {
         checkSetup: input => m.checkSetup(input, port),
         saveDevice: i => m.saveDevice(i), removeDevice: id => m.removeDevice(id), exportBackup: p => m.exportBackup(p), importBackup: (text, p) => m.importBackup(text, p),
         state: () => ({ ...m.view(), port, network: networkView(port), webKey: store.get().webKey }),
-        addProvider: i => m.addProvider(i), removeProvider: id => m.removeProvider(id), fetchModels: id => m.fetchModels(id),
+        addProvider: i => m.addProvider(i), removeProvider: id => m.removeProvider(id),
+        fetchModels: async (id, accountIds) => {
+          try { return await m.fetchModels(id, accountIds); }
+          catch (e) {
+            // The browser treats a 401 as an expired web management session.
+            if (e.status === 401 && accountIds !== undefined) throw new RouterError(502, e.message);
+            throw e;
+          }
+        },
         addKey: (id, i) => m.addKey(id, i), updateKey: (id, p) => m.updateAccount(id, p), rotateKey: (id, k) => m.rotateKey(id, k),
         removeKey: id => m.removeAccount(id), checkKey: id => m.checkQuota(id), checkAll: () => m.checkAll(),
         saveConnection: i => m.addConnection(i), removeConnection: id => m.removeConnection(id), testConnection: id => m.testConnection(id, { port }),

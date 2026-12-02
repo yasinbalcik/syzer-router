@@ -1,0 +1,100 @@
+// Real Electron preload/IPC and HTTP acceptance, with synthetic local-only model responses.
+const { app, BrowserWindow, ipcMain } = require('electron');
+const fs = require('node:fs/promises'), syncFs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
+const { pathToFileURL } = require('node:url');
+const profile = syncFs.mkdtempSync(path.join(os.tmpdir(), 'syzer-capacity-public-'));
+app.setPath('userData', profile); app.setPath('sessionData', profile);
+let ctx, server, publicServer, win, chat;
+let copied = '';
+app.whenReady().then(async () => {
+  const imp = file => import(pathToFileURL(path.join(__dirname, '../src', file)).href);
+  const { createApp } = await imp('manager.mjs'), { createServer } = await imp('gateway.mjs');
+  let now = Date.now();
+  ctx = await createApp({ dir: path.join(profile, 'data'), now: () => now, fetch: async () => Response.json({ data: [{ id: 'fixture' }] }) });
+  const pid = await ctx.manager.addProvider({ template: 'custom-openai', name: 'Capacity fixture', baseUrl: 'https://fixture.invalid/v1' });
+  const aid = await ctx.manager.addKey(pid, { apiKey: 'local-only-fake-key', label: 'Free account' });
+  await ctx.manager.updateAccount(aid, { manualPlan: 'free' });
+  const cid = await ctx.manager.addConnection({ name: 'Capacity work', defaultModel: `${pid}/fixture` });
+  const context = { accountId: aid, providerId: pid, connectionId: cid, model: 'fixture', decisions: [{ accountId: aid, providerId: pid, model: 'fixture', reason: 'selected' }] };
+  const quota = used => ({ plan: 'free', windows: [{ id: 'main:primary', label: '5 saatlik', usedPercent: used, resetAt: now + 18000000 }] });
+  ctx.pool.history.quota(ctx.store.get().accounts[aid], quota(0), now - 1000);
+  ctx.pool.history.record(context, { input: 2000, output: 500 }, 'success', 120, now - 500, now - 100, ctx.store.get());
+  ctx.pool.history.quota(ctx.store.get().accounts[aid], quota(100), now);
+  server = createServer(ctx); await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const handle = (name, fn) => ipcMain.handle(name, async (_e, ...args) => { try { return { ok: true, data: await fn(...args) }; } catch (e) { return { ok: false, error: e.message }; } });
+  require('../electron/expansion-ipc.cjs')(handle, () => ctx.manager, server.address().port);
+  handle('state', () => ({ ...ctx.manager.view(), port: server.address().port }));
+  handle('key:update', (id, patch) => ctx.manager.updateAccount(id, patch));
+  handle('clipboard', value => { copied = value; return true; });
+  const errors = [];
+  win = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { preload: path.join(__dirname, '../electron/preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  win.webContents.on('console-message', event => { if (event.level === 'error') errors.push(event.message); });
+  const run = code => win.webContents.executeJavaScript(code, true);
+  const until = async expr => { for (let i = 0; i < 150; i++) { if (await run(expr)) return; await new Promise(r => setTimeout(r, 40)); } throw new Error('Timed out: ' + expr); };
+  const out = path.join(__dirname, '../docs/capacity-public-sharing/screenshots'); await fs.mkdir(out, { recursive: true });
+  const capture = async name => { await run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'); await fs.writeFile(path.join(out, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
+  await win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  await until('!!S'); await run(`navigate('capacity')`); await until(`document.querySelector('#view').textContent.includes('Medyan token')`);
+  assert.ok(await run(`document.querySelector('#view').textContent.includes('2.500')`));
+  for (const width of [900, 1280, 1440]) {
+    win.setSize(width, 950); await run(`navigate('capacity')`); await until(`document.querySelector('#view').textContent.includes('Medyan token')`);
+    assert.ok(await run(`document.documentElement.scrollWidth <= innerWidth`), 'capacity layout ' + width); await capture('capacity-' + width);
+    await run(`document.querySelector('main').scrollTop=900`); await capture('capacity-tables-' + width); await run(`document.querySelector('main').scrollTop=0`);
+  }
+  await run(`document.querySelector('[aria-label="Kapasite Hesap türü"]').value='free';document.querySelector('[aria-label="Kapasite Hesap türü"]').dispatchEvent(new Event('change'))`);
+  await until(`document.querySelector('#view').textContent.includes('Medyan token')`);
+  await run(`Array.from(document.querySelectorAll('#view button')).find(b=>b.textContent==='İncele').click()`);
+  assert.ok(await run(`document.querySelector('#dlg').textContent.includes('Seçildi')`)); await capture('routing-decision'); await run(`document.querySelector('#dlg').close()`);
+  await run(`accountPlanDialog(S.providers[0].accounts[0]);document.querySelector('[aria-label="Yedek hesap türü"]').value='plus';document.querySelector('#dlg .actions .p').click()`);
+  await until(`!document.querySelector('#dlg').open`);
+  assert.equal(ctx.manager.accountView(ctx.store.get().accounts[aid]).plan, 'plus');
+  assert.equal(ctx.manager.capacityReport({ plan: 'free' }).total.requests, 1, 'historical plan unchanged');
+  await run(`navigate('sharing');publicShareDialog(S.connections[0]);document.querySelector('[aria-label="Paylaşım süresi dakika"]').value='60';document.querySelector('[aria-label="Paylaşım token limiti"]').value='1000';document.querySelector('[aria-label="Paylaşım istek limiti"]').value='20';document.querySelector('[aria-label="Bütçe yenileme saat"]').value='24';document.querySelector('#dlg .actions .p').click()`);
+  await until(`document.querySelector('#dlg').textContent.includes('Paylaşım anahtarı oluşturuldu')`);
+  const key = await run(`document.querySelector('#dlg input').value`);
+  assert.ok(key.startsWith('syz_device_')); assert.ok(!JSON.stringify(ctx.manager.view()).includes(key));
+  const share = ctx.pool.devices.view().find(d => d.share);
+  assert.equal(share.share.durationMs, 3600000); assert.equal(share.share.tokenLimit, 1000); assert.equal(share.share.renewBudgetMs, 86400000);
+  await run(`document.querySelector('#dlg').close();load().then(()=>navigate('sharing'))`); await capture('public-sharing');
+  for (const width of [900, 1280, 1440]) {
+    win.setSize(width, 950); await run(`navigate('sharing')`);
+    assert.ok(await run(`document.documentElement.scrollWidth <= innerWidth`), 'sharing layout ' + width); await capture('public-sharing-' + width);
+  }
+  ctx.manager.tunnel.state = { status: 'running', origin: 'https://synthetic.trycloudflare.com', streaming: false };
+  await run(`load().then(()=>{navigate('sharing');publicShareInfo(S.devices.find(d=>d.share))})`);
+  await run(`document.querySelector('[aria-label="Sakladığınız paylaşım anahtarı"]').value=${JSON.stringify(key)};Array.from(document.querySelectorAll('#dlg button')).find(b=>b.textContent==='Sohbet bağlantısını kopyala').click()`);
+  await until(`document.querySelector('#toast').textContent==='Sohbet bağlantısı kopyalandı'`);
+  assert.equal(copied, `https://synthetic.trycloudflare.com/chat/capacity-work#key=${encodeURIComponent(key)}`);
+  assert.ok(!await run(`document.querySelector('#dlg').textContent.includes(S.gatewayKey)`));
+  await run(`document.querySelector('#dlg').close()`);
+  ctx.manager.tunnel.state = { status: 'stopped' };
+  await run(`load().then(()=>navigate('sharing'))`);
+  await run(`Array.from(document.querySelectorAll('#view button')).find(b=>b.textContent==='Şimdi yenile').click()`);
+  await until(`document.querySelector('#toast').textContent==='Süre ve bütçe yenilendi'`);
+  await run(`tunnelDialog();document.querySelector('[aria-label="Tünel türü"]').value='ngrok';document.querySelector('[aria-label="Tünel türü"]').dispatchEvent(new Event('change'))`);
+  assert.equal(await run(`document.querySelector('[aria-label="ngrok authtoken"]').parentElement.hidden`), false);
+  await run(`document.querySelector('[aria-label="Tünel programı yolu"]').value='C:\\missing-syzer-helper.exe';document.querySelector('[aria-label="ngrok authtoken"]').value='synthetic-fake-token';document.querySelector('#dlg .actions .p').click()`);
+  await until(`document.querySelector('#dlg [role="status"]').textContent.includes('başlatılamadı')`); await capture('tunnel-setup-error'); await run(`document.querySelector('#dlg').close()`);
+  // HTTP management surface exposes the same report and share methods.
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/manage`, { method: 'POST', headers: { authorization: 'Bearer ' + ctx.store.get().webKey, 'content-type': 'application/json' }, body: JSON.stringify({ method: 'capacityReport', args: [{ plan: 'free' }] }) });
+  assert.equal((await response.json()).data.total.requests, 1);
+  ctx.pool.run = async () => ({ events: (async function* () { yield { t: 'text', v: 'Public non-stream OK' }; yield { t: 'done', finish: 'stop', usage: { input: 4, output: 2 } }; })(), accountId: aid, label: 'Private account' });
+  publicServer = createServer({ ...ctx, publicAccess: { streaming: false } }); await new Promise(r => publicServer.listen(0, '127.0.0.1', r));
+  chat = new BrowserWindow({ show: false, width: 390, height: 850, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  await chat.loadURL(`http://127.0.0.1:${publicServer.address().port}/chat/capacity-work#key=${encodeURIComponent(key)}`);
+  const chatRun = code => chat.webContents.executeJavaScript(code, true);
+  for (let i = 0; i < 100 && !(await chatRun(`document.querySelector('#status').textContent.includes('Bağlandı')`)); i++) await new Promise(r => setTimeout(r, 40));
+  await chatRun(`document.querySelector('#prompt').value='Local-only synthetic message';document.querySelector('#compose').requestSubmit()`);
+  for (let i = 0; i < 100 && !(await chatRun(`document.querySelector('#status').textContent==='Yanıt tamamlandı.'`)); i++) await new Promise(r => setTimeout(r, 40));
+  assert.equal(await chatRun(`document.querySelector('.assistant span').textContent`), 'Public non-stream OK');
+  assert.equal(await chatRun(`document.documentElement.scrollWidth<=innerWidth`), true);
+  await fs.writeFile(path.join(out, 'public-chat-mobile.png'), (await chat.webContents.capturePage()).toPNG());
+  await ctx.manager.clearMeasurements(); assert.equal(ctx.pool.history.status().requests, 0);
+  assert.deepEqual(errors, []);
+  console.log('Capacity/public smoke passed: real SQLite in Electron, preload/IPC, historical plan, filters, observed capacity, routing decisions, share policy, helper failure, management HTTP, non-stream public mobile chat, deletion.');
+}).then(async () => {
+  win?.destroy(); chat?.destroy(); await ctx?.manager.stopTunnel(); ctx?.manager.oauth.close();
+  for (const s of [server, publicServer]) if (s) { s.closeAllConnections(); await new Promise(r => s.close(r)); }
+  if (path.dirname(profile) === os.tmpdir() && path.basename(profile).startsWith('syzer-capacity-public-')) await fs.rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  app.exit(0);
+}).catch(error => { console.error(error); win?.destroy(); chat?.destroy(); app.exit(1); });

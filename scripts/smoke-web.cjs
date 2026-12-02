@@ -14,6 +14,17 @@ app.whenReady().then(async () => {
   const { createApp } = await imp('manager.mjs'), { createServer } = await imp('gateway.mjs');
   upstream = http.createServer(async (req, res) => {
     for await (const chunk of req) { /* drain */ }
+    if (req.url === '/v1/models') {
+      if (mode === 'catalog-rejected') {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Test model kataloğu yetkisi reddedildi.' } }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      const model = req.headers.authorization === 'Bearer fixture-selected-key' ? 'selected-model' : 'demo';
+      res.end(JSON.stringify({ data: [{ id: model }] }));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     if (mode !== 'normal') {
       const partial = 'data: ' + JSON.stringify({ choices: [{ delta: { content: 'Kısmi yanıt' } }] }) + '\n\n';
@@ -26,11 +37,15 @@ app.whenReady().then(async () => {
   ctx = await createApp({ dir: path.join(profile, 'data') });
   const pid = await ctx.manager.addProvider({ template: 'custom-openai', baseUrl: `http://127.0.0.1:${upstream.address().port}/v1` });
   await ctx.manager.addKey(pid, { label: 'Yerel test', apiKey: 'fixture-provider-key' });
+  const selectedId = await ctx.manager.addKey(pid, { label: 'Seçili hesap', apiKey: 'fixture-selected-key' });
   const id = await ctx.manager.addConnection({ name: 'Web denemesi', defaultModel: `${pid}/demo` });
   server = createServer(ctx); await new Promise(r => server.listen(0, '0.0.0.0', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const win = new BrowserWindow({ show: false, width: 1180, height: 850, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-  const errors = []; win.webContents.on('console-message', event => { if (event.level === 'error' && !event.message.includes('401 (Unauthorized)')) errors.push(event.message); });
+  const errors = []; win.webContents.on('console-message', event => {
+    if (event.level === 'error' && !event.message.includes('401 (Unauthorized)') &&
+      !(mode === 'catalog-rejected' && event.message.includes('502 (Bad Gateway)'))) errors.push(event.message);
+  });
   const run = code => win.webContents.executeJavaScript(code, true);
   const wait = async expression => { for (let i = 0; i < 100; i++) { if (await run(expression)) return; await new Promise(r => setTimeout(r, 50)); } throw new Error('Timed out: ' + expression); };
   const out = path.join(__dirname, '../docs/lan-web/screenshots'); await fs.mkdir(out, { recursive: true });
@@ -43,8 +58,17 @@ app.whenReady().then(async () => {
   await run(`document.querySelector('#dlg input').value = 'wrong'; document.querySelector('#dlg form').requestSubmit()`);
   await wait(`document.querySelector('#dlg p').textContent.includes('geçersiz')`);
   await run(`document.querySelector('#dlg input').value = ${JSON.stringify(ctx.store.get().webKey)}; document.querySelector('#dlg form').requestSubmit()`);
-  await wait(`document.querySelector('#view').textContent.includes('Kontrol sizde.')`);
+  await wait(`document.querySelector('.workspace-page')`);
   assert.equal(await run(`typeof window.require`), 'undefined');
+  const fetchSelectedModels = `window.api.fetchModels(${JSON.stringify(pid)}, [${JSON.stringify(selectedId)}])`;
+  assert.deepEqual(await run(fetchSelectedModels), ['selected-model']);
+  mode = 'catalog-rejected';
+  assert.match(await run(`Promise.race([
+    ${fetchSelectedModels}.catch(error => error.message),
+    new Promise(resolve => setTimeout(() => resolve('Web girişi bekleniyor'), 2000))
+  ])`), /Test model kataloğu yetkisi reddedildi/);
+  assert.equal(await run(`document.querySelector('#dlg').open`), false);
+  mode = 'normal';
   await run(`navigate('settings')`);
   assert.equal(await run(`S.network.addresses.every(a => document.querySelector('#view').textContent.includes(a.label))`), true, 'network interfaces labeled in settings');
   await screenshot('settings-desktop');
@@ -55,7 +79,7 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelector('#dlg').textContent.includes('Bağlantı API anahtarı')`), true);
   await screenshot('share-desktop');
   await run(`document.querySelector('#dlg').close(); connDialog()`);
-  assert.equal(await run(`Array.from(document.querySelectorAll('[aria-label="Hedef uygulama"] option')).filter(o=>o.value.startsWith('gateway-')).length`), 2);
+  assert.equal(await run(`Array.from(document.querySelectorAll('[aria-label="Hedef uygulama"] option')).filter(o=>o.value.startsWith('gateway-')).length`), 3);
   // Create a gateway connection through the real dialog, then inspect its output.
   await run(`document.querySelector('[aria-label="Hedef uygulama"]').value='gateway-openai'; document.querySelector('[aria-label="Hedef uygulama"]').dispatchEvent(new Event('change')); document.querySelector('#dlg input[list="targets"]').value=${JSON.stringify(`${pid}/demo`)}; document.querySelector('#dlg input[list="targets"]').dispatchEvent(new Event('input')); document.querySelector('#dlg .actions .p').click()`);
   await wait(`!!document.querySelector('.gateway-output')`);
@@ -84,6 +108,11 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelector('#dlg').scrollWidth <= document.querySelector('#dlg').clientWidth`), true, 'mobile gateway dialog fits');
   await screenshot('gateway-anthropic-mobile');
   win.setSize(1180, 850);
+  await run(`Array.from(document.querySelectorAll('#dlg .chips button')).find(b=>b.textContent==='Gemini uyumlu Gateway').click()`);
+  await wait(`document.querySelector('.gateway-output h2')?.textContent === 'Gemini uyumlu Gateway'`);
+  await run(`document.querySelector('[aria-label="Gateway ağ adresi"]').value=${JSON.stringify(base)}; document.querySelector('[aria-label="Gateway ağ adresi"]').dispatchEvent(new Event('change'))`);
+  assert.equal(await run(`document.querySelector('.gateway-details input').value`), `${localGateway}/v1beta`);
+  assert.equal(await run(`document.querySelector('.gateway-output').textContent.includes('Stream Generate Content · POST')`), true);
   await run(`document.querySelector('#dlg').close(); navigate('providers')`);
   // Exercise the reported bug through the actual add-provider dialog twice.
   for (const host of ['https://second.example/v1', 'https://third.example/v1']) {

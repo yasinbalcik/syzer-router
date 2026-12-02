@@ -34,12 +34,14 @@ if (!window.api) {
   const methods = ['pairGeminiWeb', 'state', 'saveDevice', 'removeDevice', 'exportBackup', 'importBackup', 'addProvider', 'removeProvider', 'fetchModels', 'addKey', 'updateKey', 'rotateKey', 'removeKey', 'checkKey', 'checkAll', 'saveConnection', 'removeConnection', 'testConnection', 'shareConnection', 'saveCombo', 'removeCombo', 'setLan', 'setNotifications'];
   window.api = Object.fromEntries(methods.map(name => [name, (...args) => call(name, ...args)]));
   window.api.checkSetup = i => call('checkSetup', i);
+  for (const name of ['capacityReport', 'clearMeasurements', 'saveShare', 'renewShare']) window.api[name] = (...args) => call(name, ...args);
   window.api.addKeys = (id, input) => call('addKeys', id, input);
   window.api.updateProvider = (id,input) => call('updateProvider',id,input);
   window.api.startKeyImport = (id, input) => call('startKeyImport', id, input);
   window.api.keyImportStatus = id => call('keyImportStatus', id);
   window.api.cancelKeyImport = id => call('cancelKeyImport', id);
   const desktopOnly = async () => { throw new Error('Bu işlem Syzer Router masaüstü uygulamasından yapılmalıdır. Tarayıcıdan modelleri Sohbet düğmesiyle kullanabilirsiniz.'); };
+  window.api.startTunnel = desktopOnly; window.api.stopTunnel = desktopOnly;
   Object.assign(window.api, { browser: true, copy, startOAuth: desktopOnly, oauthStatus: desktopOnly, submitOAuth: desktopOnly, cancelOAuth: desktopOnly, chooseProject: desktopOnly, launchCli: desktopOnly, applyCli: desktopOnly, openFolder: desktopOnly });
   const logout = document.createElement('button'); logout.className = 'text-button'; logout.textContent = 'Web oturumunu kapat';
   logout.onclick = () => { sessionStorage.removeItem('syzer-web-key'); location.reload(); };

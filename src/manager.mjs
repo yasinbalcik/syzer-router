@@ -1,6 +1,6 @@
 // Yönetim mantığı: provider/hesap/bağlantı/combo CRUD + CLI profil üretimi.
 // Hem Electron IPC hem de testler bunu çağırır. Hiçbir gizli değer dışarı döndürülmez.
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { Store, newId } from './storage.mjs';
@@ -18,6 +18,8 @@ import { validateApiKey } from './api-key-validation.mjs';
 import { providerOptions } from './provider-options.mjs';
 import { randomBytes } from 'node:crypto';
 import { GeminiWebBridge } from './gemini-web-bridge.mjs';
+import { openMeasurementHistory, accountPlan, planValue } from './measurement-history.mjs';
+import { TunnelController } from './tunnels.mjs';
 
 const slugify = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || newId();
 
@@ -36,7 +38,9 @@ export class Manager {
     const accountsByProvider = {};
     for (const a of Object.values(d.accounts)) (accountsByProvider[a.providerId] ||= []).push(this.accountView(a));
     return {
-      capabilities: { orderedAccountPools: true, routerExperience: true, usageInsights: true, gatewayExpansion: true, bulkKeys: true, bulkKeyValidation: true, savedKeyValidation: true },
+      capabilities: { workspaceProjects: true, capacityInsights: !!this.pool.history, publicSharing: true, orderedAccountPools: true, routerExperience: true, usageInsights: true, gatewayExpansion: true, bulkKeys: true, bulkKeyValidation: true, savedKeyValidation: true },
+      measurementHistory: this.pool.history?.status(),
+      tunnel: this.tunnel?.view() || { status: 'stopped' },
       limits: { bulkKeys: MAX_BULK_KEYS },
       backupProtection:this.store.protectionStatus?.() || null,
       gatewayKey: d.gatewayKey,
@@ -82,11 +86,29 @@ export class Manager {
     const quota=provider?.balance==='openrouter' && a.quota?.balance && a.quota.source!=='openrouter' ? {...a.quota,balance:null,keyLimit:a.quota.balance,note:'Önceki anahtar limiti verisi; hesap bakiyesi doğrulanmadı.'} : a.quota;
     return { id: a.id, providerId: a.providerId, label: a.label, enabled: a.enabled !== false, priority: a.priority || 0,
       createdAt: a.createdAt, lastUsed: a.lastUsed, stats: a.stats || { requests: 0, input: 0, output: 0 },
+      ...accountPlan(a), manualPlan: a.manualPlan || '',
       quota: quota || null, webBridge: provider?.type === 'gemini-web' ? this.pool.webBridge?.view(a.id) : undefined, modelVerification:a.modelVerification || null, apiKeyVerification: a.apiKeyVerification || null, hint: a.hint || '', authType: a.authType || 'apikey', expiresAt: a.expiresAt, projectId: a.projectId, region: a.region,
       blocked: u && u.until > now ? { until: u.until, reason: u.reason } : null };
   }
 
   // ---- providers
+  capacityReport(filters) { return this.pool.history.report(filters); }
+  startTunnel(input) { return this.tunnel.start(input); }
+  stopTunnel() { return this.tunnel.stop(); }
+  async saveShare(input) {
+    if (!input?.share) throw new RouterError(400, 'Paylaşım ayarları gerekli.');
+    return this.pool.devices.save(input);
+  }
+  renewShare(id) { return this.pool.devices.renew(id); }
+  async clearMeasurements() {
+    if (this.pool.completing || this.pool.devices.runtimeView().active.length) throw new RouterError(409, 'Ölçümleri silmeden önce aktif isteklerin bitmesini bekleyin.');
+    if (this.pool.history.unavailable) {
+      for (const suffix of ['', '-wal', '-shm']) await rm(join(this.dir, 'measurements.sqlite' + suffix), { force: true });
+      this.pool.history = openMeasurementHistory(this.dir);
+      if (this.pool.history.unavailable) throw new RouterError(500, 'Ölçüm arşivi oluşturulamadı. Klasör izinlerini kontrol edin.');
+    } else this.pool.history.clear();
+    await this.store.update(d => ({ ...d, analytics: { startedAt: null, timeZone: 'Europe/Istanbul', daily: [] }, requestHistory: [] }));
+  }
   saveDevice(input) { return this.pool.devices.save(input); }
   removeDevice(id) { return this.pool.devices.remove(id); }
   exportBackup(password) { return exportBackup(this.store, password); }
@@ -94,19 +116,23 @@ export class Manager {
   async checkSetup({ connectionId, origin, apiKey, protocol = 'openai' }, port) {
     const conn = this.store.get().connections.find(c => c.id === connectionId);
     const network = networkView(port);
-    if (!conn || ![network.localUrl, ...network.urls].includes(origin) || !['openai','anthropic'].includes(protocol)) throw new RouterError(400, 'Geçersiz bağlantı veya ağ adresi.');
+    if (!conn || ![network.localUrl, ...network.urls].includes(origin) || !['openai','anthropic','gemini'].includes(protocol)) throw new RouterError(400, 'Geçersiz bağlantı veya ağ adresi.');
     const profile = buildCliProfile(`gateway-${protocol}`, { slug: conn.slug, baseUrl: `${origin}/c/${conn.slug}/v1`, key: apiKey, model: conn.defaultModel || Object.keys(conn.models || {})[0] }).gateway;
     const steps = [], signal = AbortSignal.timeout(25000);
     try {
-      const headers = { authorization: `Bearer ${apiKey}` };
+      const headers = protocol === 'gemini' ? { 'x-goog-api-key': apiKey } : { authorization: `Bearer ${apiKey}` };
       const models = await this.fetch(profile.modelsUrl, { headers, signal });
       steps.push({ label:'Ağ ve adres', ok: ![403,404].includes(models.status), detail: models.status === 403 ? 'LAN erişimini ve seçilen ağ adresini kontrol edin.' : 'Gateway yanıt verdi.' });
       if (!models.ok) { steps.push({ label:'API anahtarı', ok:false, detail: models.status === 401 ? 'Bu bağlantının veya izinli cihazın API anahtarını kullanın. Web yönetim anahtarı geçerli değildir.' : `HTTP ${models.status}. Adresi ve erişim iznini kontrol edin.` }); return {ok:false,steps}; }
       await models.arrayBuffer(); steps.push({label:'API anahtarı',ok:true,detail:'Anahtar ve bağlantı izni doğrulandı.'});
-      const request = profile.requests[0]; request.body.max_tokens = 16;
-      const response = await this.fetch(request.url, {method:'POST',headers:request.headers,body:JSON.stringify(request.body),signal});
+      const request = profile.requests[0];
+      const input = protocol === 'gemini'
+        ? { ...request.body, generationConfig: { maxOutputTokens: 256 } }
+        : { ...request.body, max_tokens: 16 };
+      const response = await this.fetch(request.url, {method:'POST',headers:request.headers,body:JSON.stringify(input),signal});
       const body = await response.json();
-      steps.push({label:'Model ve protokol',ok:response.ok && !!(body.choices?.length || body.content?.length),detail:response.ok ? 'Küçük bir gerçek model isteği tamamlandı.' : `HTTP ${response.status}. Model erişimi, hesap kotası veya cihaz sınırını kontrol edin.`});
+      const ok = response.ok && !!(body.choices?.length || body.content?.length || body.candidates?.length);
+      steps.push({label:'Model ve protokol',ok,detail:ok ? 'Küçük bir gerçek model isteği tamamlandı.' : `HTTP ${response.status}. Model erişimi, hesap kotası veya cihaz sınırını kontrol edin.`});
     } catch { steps.push({label:'Bağlantı',ok:false,detail:signal.aborted ? 'Yanıt süresi aşıldı.' : 'Adrese erişilemiyor. Ağ, port ve programın açık olduğunu kontrol edin.'}); }
     return {ok:steps.every(s=>s.ok),steps};
   }
@@ -188,7 +214,8 @@ export class Manager {
   async updateAccount(id, patch) {
     await this.store.update(d => {
       if (!d.accounts[id]) throw new RouterError(404, 'Hesap bulunamadı.');
-      const allow = ['label', 'enabled', 'priority', 'hint'];
+      const allow = ['label', 'enabled', 'priority', 'hint', 'manualPlan'];
+      if ('manualPlan' in patch && patch.manualPlan !== '' && planValue(patch.manualPlan) === 'unknown') throw new RouterError(400, 'Geçersiz hesap türü.');
       const next = { ...d.accounts[id] };
       for (const k of allow) if (k in patch) next[k] = patch[k];
       return { ...d, accounts: { ...d.accounts, [id]: next } };
@@ -241,15 +268,27 @@ export class Manager {
   }
   async checkAll({ enabledOnly = false } = {}) { const out = {}; for (const a of Object.values(this.store.get().accounts)) { if (enabledOnly && a.enabled === false) continue; out[a.id] = await this.pool.refreshQuota(a.id); } return out; }
 
-  async fetchModels(providerId) {
+  async fetchModels(providerId, accountIds) {
     const d = this.store.get();
     const provider = d.providers.find(p => p.id === providerId);
     const adapter = adapters[provider?.type];
     if (!adapter?.models) return [];
-    const id = Object.values(d.accounts).find(a => a.providerId === providerId && a.enabled !== false)?.id;
-    if (!id) throw new RouterError(400, provider.oauth ? 'Önce OAuth ile giriş yapın.' : 'Önce bir API anahtarı ekleyin.');
-    const secret = await this.pool.secretOf(id);
-    const models = await adapter.models({ ...d.accounts[id], secret }, { provider, fetch: this.fetch });
+    const query = async account => {
+      const secret = await this.pool.secretOf(account.id);
+      return adapter.models({ ...account, secret }, { provider, fetch: this.fetch });
+    };
+    if (accountIds !== undefined) {
+      if (!Array.isArray(accountIds) || !accountIds.length || accountIds.some(id => typeof id !== 'string' ||
+        !Object.hasOwn(d.accounts, id) || d.accounts[id].providerId !== providerId || d.accounts[id].enabled === false)) {
+        throw new RouterError(400, 'Bu sağlayıcıdan etkin hesaplar seçin.');
+      }
+      const results = await Promise.allSettled([...new Set(accountIds)].map(id => query(d.accounts[id])));
+      if (results.every(result => result.status === 'rejected')) throw results[0].reason;
+      return [...new Set(results.flatMap(result => result.status === 'fulfilled' ? result.value : []))];
+    }
+    const account = Object.values(d.accounts).find(a => a.providerId === providerId && a.enabled !== false);
+    if (!account) throw new RouterError(400, provider.oauth ? 'Önce OAuth ile giriş yapın.' : 'Önce bir API anahtarı ekleyin.');
+    const models = await query(account);
     await this.store.update(dd => ({ ...dd, providers: dd.providers.map(p => p.id === providerId ? { ...p, catalog: models } : p) }));
     return models;
   }
@@ -269,6 +308,12 @@ export class Manager {
     if (!['ordered', 'balanced', 'fastest', 'quota'].includes(routingStrategy)) throw new RouterError(400, 'Geçersiz yönlendirme seçeneği.');
     const conn = { ...saved, id, slug, name: input.name || slug, defaultModel: input.defaultModel || '', models: input.models || {},
       accountIds, routingStrategy, pinnedAccountId: accountIds?.length === 1 ? accountIds[0] : null, apiKey: input.apiKey || null, cli: input.cli || null };
+    if (Object.hasOwn(input, 'projectDir')) {
+      if (typeof input.projectDir !== 'string' || input.projectDir.length > 4096 || /[\x00-\x1f]/.test(input.projectDir) || input.projectDir && !isAbsolute(input.projectDir)) throw new RouterError(400, 'Proje klasörü tam bir dosya yolu olmalı.');
+      if (input.projectDir) conn.lastProjectDir = input.projectDir;
+      else delete conn.lastProjectDir;
+    }
+    if (existing && conn.cli !== existing.cli) delete conn.lastCli;
     await this.store.update(d => {
       if (d.connections.some(c => c.slug === slug && c.id !== id)) throw new RouterError(409, 'Bu adlı bağlantı zaten var.');
       return { ...d, connections: [...d.connections.filter(c => c.id !== id), conn] };
@@ -362,7 +407,16 @@ export class Manager {
     const key = conn.apiKey || d.gatewayKey;
     const baseUrl = `http://127.0.0.1:${port}/c/${conn.slug}/v1`;
     const model = conn.defaultModel || Object.keys(conn.models || {})[0] || 'model';
-    const profile = buildCliProfile(target, { slug: conn.slug, baseUrl, key, model, rootDir: this.dir });
+    let antigravity = false;
+    if (target === 'codex') {
+      try {
+        const [primary] = new Gateway({ store: this.store }).resolveTargets(conn, model);
+        antigravity = primary.provider.oauth?.mode === 'antigravity';
+      } catch (error) {
+        if (!(error instanceof RouterError) || error.status !== 400) throw error;
+      }
+    }
+    const profile = buildCliProfile(target, { slug: conn.slug, baseUrl, key, model, rootDir: this.dir, antigravity });
     if (write) {
       for (const f of profile.files) { await mkdir(join(this.dir, f.dir), { recursive: true }); await writeFile(join(this.dir, f.path), f.content, 'utf8'); }
     }
@@ -384,7 +438,9 @@ export async function createApp({ dir, fetch = globalThis.fetch, now } = {}) {
   }
   const { Pool } = await import('./pool.mjs');
   const pool = new Pool({ store, adapters, fetch, now });
+  pool.history = openMeasurementHistory(dir);
   pool.webBridge = new GeminiWebBridge({ store, pool, now });
   const manager = new Manager({ store, pool, dir, fetch });
+  manager.tunnel = new TunnelController({ store, pool, manager, adapters });
   return { store, pool, manager, adapters };
 }

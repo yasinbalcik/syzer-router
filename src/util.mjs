@@ -44,11 +44,14 @@ export async function upstreamError(response, provider = 'Saglayici') {
   let data = {}; try { data = JSON.parse(text); } catch {}
   const err = Array.isArray(data) ? data[0]?.error : data.error;
   const e = typeof err === 'object' && err ? err : {};
-  const code = e.code ?? e.type ?? e.status ?? (typeof err === 'string' ? err : undefined) ?? data.type;
+  const details = Array.isArray(e.details) ? e.details : [];
+  const reason = details.find(d => d?.['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo')?.reason;
+  const googleReason = response.status === 429 && typeof reason === 'string' && /^[A-Z][A-Z0-9_]{0,62}$/.test(reason) ? reason : undefined;
+  const code = googleReason ?? e.code ?? e.type ?? e.status ?? (typeof err === 'string' ? err : undefined) ?? data.type;
   const message = e.message || (typeof err === 'string' ? err : '') || text.slice(0, 500) || response.statusText;
   // Google RetryInfo
   let retryAfter = response.headers.get('retry-after') ?? undefined;
-  const retry = (e.details || []).find?.(d => String(d['@type'] || '').includes('RetryInfo'));
+  const retry = details.find(d => String(d?.['@type'] || '').includes('RetryInfo'));
   if (!retryAfter && retry?.retryDelay) retryAfter = parseFloat(retry.retryDelay);
   const resetAt = e.resets_at ?? (e.resets_in_seconds ? Date.now() + e.resets_in_seconds * 1000 : undefined)
     ?? response.headers.get('x-ratelimit-reset') ?? response.headers.get('anthropic-ratelimit-unified-reset') ?? undefined;

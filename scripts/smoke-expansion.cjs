@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
   const screenshot = async name => { await run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'); await fs.writeFile(path.join(out, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
   await win.loadURL(base); await until(`document.querySelector('#dlg').open`);
   await run(`document.querySelector('#dlg input').value=${JSON.stringify(ctx.store.get().webKey)};document.querySelector('#dlg form').requestSubmit()`);
-  await until(`!!S && document.querySelector('#view').textContent.includes('Kontrol sizde.')`);
+  await until(`!!S && document.querySelector('.workspace-page')`);
   // Real management HTTP + renderer: known-provider rejection, shared limit and retained input.
   await run(`navigate('providers');bulkKeyDialog(S.providers.find(p=>p.id===${JSON.stringify(formatProviderId)}));const input=document.querySelector('[aria-label="Toplu API anahtarları"]');input.value=Array(696).fill('sk-wrong-provider').join('\\n');input.dispatchEvent(new Event('input'))`);
   assert.ok(await run(`document.querySelector('#dlg [role="status"]').textContent.includes('696 dolu satır · en fazla 1.000')`));

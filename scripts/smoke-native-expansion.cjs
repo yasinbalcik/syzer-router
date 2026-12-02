@@ -89,14 +89,14 @@ app.whenReady().then(async()=>{
   await run(`document.querySelector('#dlg').close()`);
   await run(`window.api.removeDevice(${JSON.stringify(created.id)})`);assert.equal(ctx.pool.devices.view().length,0);
   await run(`navigate('setup')`);
-  assert.deepEqual(await run(`Array.from(document.querySelectorAll('[aria-label="API protokolü"] option')).map(o=>o.textContent)`),['OpenAI','Anthropic']);
+  assert.deepEqual(await run(`Array.from(document.querySelectorAll('[aria-label="API protokolü"] option')).map(o=>o.textContent)`),['OpenAI','Anthropic','Gemini']);
   legacy=true;await run(`load().then(()=>navigate('devices'))`);
   assert.ok(await run(`document.querySelector('#view').textContent.includes('Arayüz güncel, çalışan arka plan eski sürümde')`));
   ipcMain.removeHandler('device:save');
   const message=await run(`window.api.saveDevice({}).then(()=>'',e=>e.message)`);
   assert.ok(message.includes('Sistem tepsisindeki'));assert.ok(!message.includes('No handler registered'));
   win.destroy();ctx.manager.oauth.close();
-  console.log('Native expansion passed: production IPC registration saves/revokes devices, two protocols, legacy-backend guard and readable missing-handler error.');
+  console.log('Native expansion passed: production IPC registration saves/revokes devices, three protocols, legacy-backend guard and readable missing-handler error.');
   app.exit(0);
 }).catch(error=>{console.error(error);app.exit(1)});
 process.on('exit',()=>{if(path.dirname(profile)===os.tmpdir()&&path.basename(profile).startsWith('syzer-native-expansion-'))try{fs.rmSync(profile,{recursive:true,force:true,maxRetries:2})}catch{}});

@@ -7,14 +7,19 @@ import { googleQuota } from '../quota.mjs';
 export default {
   type: 'google-code-assist',
   async stream(chat, model, account, { provider, fetch, signal }) {
+    const { request, nameMap } = chatToGemini(chat);
+    const r = await this.gemini(request, model, account, { provider, fetch, signal, stream: true });
+    return geminiStreamToEvents(r, { nameMap, requireTerminal: true });
+  },
+  async gemini(request, model, account, { provider, fetch, signal, stream }) {
     const mode = provider.oauth.mode, { accessToken, projectId } = account.secret;
     if (!projectId) throw new RouterError(400, 'Google projesi eksik; Proje ID ile yeniden giriş yapın.');
-    const { request, nameMap } = chatToGemini(chat);
     const id = randomUUID();
     const body = { model, project: projectId, request, ...(mode === 'antigravity' ? { requestId: id, userAgent: 'antigravity', requestType: 'agent' } : { user_prompt_id: id }) };
-    const r = await fetch(`${googleBase(mode)}/v1internal:streamGenerateContent?alt=sse`, { method: 'POST', headers: { ...googleHeaders(mode, accessToken), accept: 'text/event-stream' }, body: JSON.stringify(body), signal, redirect: 'error' });
+    const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+    const r = await fetch(`${googleBase(mode)}/v1internal:${method}`, { method: 'POST', headers: { ...googleHeaders(mode, accessToken), accept: stream ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(body), signal, redirect: 'error' });
     if (!r.ok) throw await upstreamError(r, provider.name);
-    return geminiStreamToEvents(r, { nameMap, requireTerminal: true });
+    return r;
   },
   async models(account, { provider, fetch }) {
     const mode = provider.oauth.mode;

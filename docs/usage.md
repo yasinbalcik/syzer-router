@@ -1,5 +1,16 @@
 # Kullanım kılavuzu
 
+## Çalışma alanı
+
+Ana ekran, kayıtlı bağlantıları çalışma alanları olarak gösterir. Üstte bir çalışma alanı seçin; uygulaması, modeli, proje klasörü, hesap havuzu ve kullanım özeti aynı ekranda görünür. Eski bağlantılar ayrıca taşıma gerektirmeden burada yer alır.
+
+- **Düzenle:** çalışma alanı adını, uygulamasını ve proje klasörünü kaydeder. Klasörü kaydetmek uygulamayı başlatmaz; **Çalışmaya başla** seçilen klasörde başlatır. Uygulamayı değiştirdiğinizde önceki CLI tercihi kullanılmaz.
+- **Hesap okları:** yalnız o bağlantının aynı sağlayıcıdaki hesap sırasını kaydeder. Otomatik havuzda elle sıralama yapmak mevcut hesapları açık bir listeye dönüştürür; sonradan eklenen hesapları havuza katmak için **Model ve hesaplar** bölümünden tüm etkin hesaplara dönebilirsiniz. Dinamik yönlendirmede oklar kapalıdır.
+- **Model ve hesaplar:** mevcut model, hesap seçimi ve yönlendirme stratejisi düzenleyicisini açar. Sağlayıcılar arası model sırası **Yedek zincirleri** bölümünden yönetilir; hesap okları bu sırayı değiştirmez.
+- **Hesaplar ve kullanım:** sağlayıcının etkin hesaplarında bildirilen en düşük kalan kotayı gösterir. Eski veri ayrıca işaretlenir; bilinmeyen kullanım tahmin edilmez. Hesap ayrıntısına girip tek hesap sorgulayabilir veya **Kullanımı yenile** ile tüm hesapları sorgulayabilirsiniz.
+
+Web yönetiminde aynı çalışma alanı düzeni kullanılır; **Sohbeti aç** tarayıcıdan kullanımı açar. Yerel CLI başlatma ve klasör seçme masaüstü uygulamasındadır. Arayüzdeki hareketler sistemin azaltılmış hareket tercihine uyar.
+
 ## Kullanım
 1. **Sağlayıcılar:** Claude (Anthropic API), Codex (OpenAI API, Responses: gpt-5-codex vb.), OpenAI sohbet modelleri, Grok (xAI API), Gemini, DeepSeek, OpenRouter, NVIDIA, Groq, Mistral veya özel (OpenAI/Anthropic uyumlu) bir uç nokta ekleyin; her birine istediğiniz kadar API anahtarı ekleyin. Anahtar bakiyesi/limiti bitince sıradaki anahtara geçilir. DeepSeek ve OpenRouter için bakiye gösterilir.
 2. **Combo'lar:** Yedek zinciri tanımlayın: `deepseek/deepseek-chat` → `openrouter/...`. Combo adı bir model adı gibi kullanılır.

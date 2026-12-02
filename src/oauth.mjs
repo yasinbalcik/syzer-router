@@ -4,6 +4,7 @@ import { RouterError } from './util.mjs';
 import { isGoogleOAuth, googleOAuthConfig, googleClientSecret, googleAccount } from './google.mjs';
 import { deepseekOAuthConfig, initializeDeepseek, exchangeDeepseek, cancelDeepseek, DEEPSEEK_PLATFORM } from './deepseek-account.mjs';
 import { isDeviceOAuth, deviceConfig, initializeDevice, deviceForm, finishDevice, copilotToken } from './device-oauth.mjs';
+import { zcodeConfig, initializeZcode, pollZcode } from './zcode.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 const fail = message => new RouterError(400, message);
@@ -40,6 +41,7 @@ function secureUrl(value, field) {
 }
 
 export function oauthConfig(input, { codex = false, mode } = {}) {
+  if (mode === 'zcode') return zcodeConfig();
   if (isDeviceOAuth(mode)) return deviceConfig(mode);
   if (mode === 'deepseek') return deepseekOAuthConfig();
   if (isGoogleOAuth(mode)) return googleOAuthConfig(mode);
@@ -80,7 +82,7 @@ export class OAuth {
     if (config.mode === 'chatgpt') {
       await this.store.update(d => ({ ...d, oauthHostId: d.oauthHostId || `urn:uuid:${randomUUID()}` }));
     }
-    if (isDeviceOAuth(config.mode)) {
+    if (isDeviceOAuth(config.mode) || config.mode === 'zcode') {
       if (config.mode === 'kimi') p.config = deviceConfig('kimi', region || p.previous?.region || config.region || 'global');
       return this.startDevice(p);
     }
@@ -159,7 +161,10 @@ export class OAuth {
     p.deviceId = this.store.get().oauthDeviceId;
     p.controller = new AbortController(); this.pending.set(p.id, p);
     try {
-      p.device = await initializeDevice(p.config, { fetch: this.fetch, signal: p.controller.signal, deviceId: p.deviceId });
+      const options = { fetch: this.fetch, signal: p.controller.signal, deviceId: p.deviceId };
+      const device = p.config.mode === 'zcode' ? await initializeZcode(options) : await initializeDevice(p.config, options);
+      if (p.status !== 'pending') throw fail('Hesap girişi iptal edildi.');
+      p.device = device;
       p.timer = setTimeout(() => this.finish(p, 'error', 'Cihaz giriş kodunun süresi doldu. Yeniden giriş başlatın.'), p.device.expiresIn * 1000);
       p.timer.unref();
       this.scheduleDevice(p);
@@ -176,6 +181,13 @@ export class OAuth {
     clearTimeout(p.pollTimer); p.polling = true;
     try {
       const options = { fetch: this.fetch, signal: p.controller.signal, deviceId: p.deviceId };
+      if (p.config.mode === 'zcode') {
+        const account = await pollZcode(p.device, options, p.previous);
+        if (p.status !== 'pending') return;
+        if (!account) { this.scheduleDevice(p); return; }
+        p.savedId = await this.saveAccount(p.providerId, { secret: account.secret, label: p.label || account.label, accountId: p.accountId, isActive: () => p.status === 'pending' });
+        this.finish(p, 'complete'); return;
+      }
       const result = await deviceForm(p.config, { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: p.device.deviceCode }, options);
       if (p.status !== 'pending') return;
       if (result.ok && result.data.access_token) {
@@ -341,6 +353,10 @@ export class OAuth {
   }
 
   async refresh(accountId, previous, config) {
+    if (config?.mode === 'zcode') {
+      if (previous.sessionType !== 'zcode' || !previous.accessToken || !previous.subject) throw new RouterError(401, 'ZCode hesabına yeniden giriş yapın.');
+      return previous; // ZCode CLI sessions resolve fresh business/project tokens at the adapter boundary.
+    }
     if (config?.mode === 'deepseek') {
       if (previous.sessionType !== 'deepseek-account' || previous.issuer !== DEEPSEEK_PLATFORM || !previous.sessionToken) throw new RouterError(401, 'DeepSeek hesabına yeniden giriş yapın.');
       return previous; // Platform account grants have no proactive refresh flow.
@@ -360,10 +376,13 @@ export class OAuth {
         if (!previous.refreshToken) throw new RouterError(401, 'OAuth oturumu sona erdi. Yeniden giriş yapın.');
         const fields = { grant_type: 'refresh_token', client_id: previous.clientId, refresh_token: previous.refreshToken };
         if (config.mode === 'claude') fields.scope = previous.scope || config.scope;
-        if (config.mode === 'kimi') {
-          const result = await deviceForm(deviceConfig('kimi', previous.region || 'global'), fields, { fetch: this.fetch, deviceId: previous.deviceId });
-          if (!result.ok || !result.data.access_token) throw new RouterError([400, 401, 403].includes(result.status) ? 401 : result.status === 429 ? 429 : 502, 'Kimi oturumu yenilenemedi; yeniden deneyin veya yeniden giriş yapın.');
+        if (config.mode === 'kimi' || config.mode === 'opencode-go') {
+          const result = await deviceForm(deviceConfig(config.mode, previous.region || 'global'), fields, { fetch: this.fetch, deviceId: previous.deviceId });
+          if (!result.ok || !result.data.access_token || result.data.token_type && !/^bearer$/i.test(result.data.token_type)) throw new RouterError([400, 401, 403].includes(result.status) ? 401 : result.status === 429 ? 429 : 502, 'Hesap oturumu yenilenemedi; yeniden deneyin veya yeniden giriş yapın.');
           next = this.credentials(result.data, previous);
+          if (config.mode === 'opencode-go' && result.data.org_id != null) {
+            if (typeof result.data.org_id !== 'string' || result.data.org_id !== previous.orgId) throw new RouterError(401, 'OpenCode çalışma alanı değişti. Yeniden giriş yapın.');
+          }
         } else next = this.credentials(await this.token(config, fields), previous);
       }
       if (config.mode === 'chatgpt' && !String(next.scope || '').split(' ').includes('chatgpt.tokens.use.direct')) throw new RouterError(401, 'ChatGPT planı kullanım izni sona erdi.');

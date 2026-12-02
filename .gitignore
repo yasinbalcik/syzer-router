@@ -17,6 +17,7 @@ update-access.bin*
 **/config.json*
 **/backups/
 **/clients/
+**/measurements.sqlite*
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/

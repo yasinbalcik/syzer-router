@@ -1,0 +1,13 @@
+title = "Syzer Router source checks"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published installed-application OAuth client identifiers, not user access credentials"
+condition = "AND"
+paths = ['''^src/google\.mjs$''']
+regexes = [
+  '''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''',
+  '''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''',
+]

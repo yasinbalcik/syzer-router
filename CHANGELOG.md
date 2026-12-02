@@ -1,6 +1,14 @@
 # Sürüm geçmişi
 
-## Yayımlanmamış değişiklikler
+## [0.2.0] - 2026-12-02
+
+- Syzer Router MIT lisansıyla açık kaynak olarak yayımlandı; Windows x64 kurulum paketi herkese açık GitHub Releases üzerinden indirilebilir.
+- Birleşik çalışma alanı tasarımı: uygulama/proje seçimi, bağlantıya özel hesap önceliği, kullanım özetleri, 15 px köşeler ve hareket tercihlerine saygılı buton etkileşimleri.
+- ZCode / Z.AI ve OpenCode Go için tarayıcıyla OAuth hesap bağlantısı eklendi. OpenCode'un göreli cihaz onay adresleri desteklenir.
+- Grok, Kimi, ZCode ve OpenCode Go kullanım/kota sorguları eklendi. ZCode'un CREDIT_LIMIT kredi havuzları ve Kimi'nin farklı kullanım yanıtları desteklenir.
+- Kalıcı yerel SQLite ölçüm arşivi, hesap kapasitesi karşılaştırmaları ve sağlayıcının bildirdiği hesap türü takibi eklendi.
+- Süre, model ve bütçe sınırlı public sohbet/API paylaşımı; Cloudflare Quick ve ngrok tünelleri eklendi. Genel yönetim anahtarı public girişten kullanılamaz.
+- Veri kurtarma, şifreli yedekleme, toplu anahtar yönetimi ve Gateway çıktılarına yönelik iyileştirmeler eklendi.
 
 - Gemini Web üyeliğini Chrome/Edge eklentisi üzerinden bağlayan deneysel sağlayıcı eklendi. Ayrı tarayıcı sekmesi, eşleştirme, iptal ve metin üzerinden araç çağrısı desteği içerir.
 - Gemini Web araç yanıtları korumalı JSON kod bloğunda işlenir; bozuk çağrılar başarılı sohbet yanıtı sayılmaz.

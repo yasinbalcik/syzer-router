@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { OAuth, oauthConfig } from '../src/oauth.mjs';
 import { googleAccount, googleBase } from '../src/google.mjs';
 import { adapters, templates } from '../src/adapters/index.mjs';
+import { Manager } from '../src/manager.mjs';
+import { Pool } from '../src/pool.mjs';
+import { Store } from '../src/storage.mjs';
+import { createServer } from '../src/gateway.mjs';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const storeOf = () => ({ data: { accounts: {} }, get() { return this.data; }, async update(fn) { this.data = fn(structuredClone(this.data)); }, async encryptSecret(v) { return JSON.stringify(v); }, async decryptSecret(v) { return JSON.parse(v); } });
@@ -214,4 +218,182 @@ test('Google model catalog, quota and truncated stream handling', async () => {
   assert.ok((await adapter.models(account, { provider: { oauth: { mode: 'gemini-oauth' } }, fetch: missing })).includes('gemini-2.5-pro'));
   const events = await adapter.stream({ messages: [] }, 'm', account, { provider, fetch: async () => new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}}\n\n') });
   await assert.rejects(async () => { for await (const event of events) {} }, /tamamlanmadan/);
+});
+
+test('Antigravity model discovery uses the selected accounts and preserves the provider catalog', async () => {
+  const store = storeOf(), providerId = 'antigravity', originalCatalog = ['gemini-shared'];
+  const provider = { id: providerId, type: 'google-code-assist', oauth: { mode: providerId }, catalog: originalCatalog };
+  store.data.providers = [provider];
+  for (const [id, pid, enabled] of [['standard', providerId, true], ['ultra', providerId, true], ['off', providerId, false], ['other', 'other', true]]) {
+    const secret = await store.encryptSecret({ accessToken: id, projectId: `${id}-project`, expiresAt: Date.now() + 3600000 });
+    store.data.accounts[id] = { id, providerId: pid, enabled, authType: 'oauth', secret };
+  }
+  const calls = [];
+  let failStandard = false;
+  const manager = new Manager({ store, pool: new Pool({ store }), fetch: async (url, init) => {
+    assert.equal(url, `${googleBase(providerId)}/v1internal:fetchAvailableModels`);
+    const account = init.headers.authorization.replace(/^Bearer /, '');
+    assert.equal(JSON.parse(init.body).project, `${account}-project`);
+    calls.push(account);
+    if (account === 'standard' && failStandard) return json({}, 403);
+    return json({ models: account === 'ultra' ? { 'gemini-4-argon': {}, 'gemini-shared': {} } : { 'gemini-shared': {} } });
+  } });
+  assert.deepEqual(await manager.fetchModels(providerId, ['ultra']), ['gemini-4-argon', 'gemini-shared']);
+  assert.deepEqual(calls, ['ultra']);
+  assert.deepEqual(store.get().providers[0].catalog, originalCatalog);
+  assert.deepEqual(await manager.fetchModels(providerId, ['standard', 'ultra']), ['gemini-shared', 'gemini-4-argon']);
+  failStandard = true;
+  assert.deepEqual(await manager.fetchModels(providerId, ['standard', 'ultra']), ['gemini-4-argon', 'gemini-shared']);
+  await assert.rejects(manager.fetchModels(providerId, ['standard']), /HTTP 403/);
+  calls.length = 0;
+  for (const ids of [[], ['off'], ['other'], ['missing']]) {
+    await assert.rejects(manager.fetchModels(providerId, ids), /etkin hesaplar seçin/);
+  }
+  assert.deepEqual(calls, []);
+  failStandard = false;
+  assert.deepEqual(await manager.fetchModels(providerId), originalCatalog);
+  assert.deepEqual(calls, ['standard']);
+});
+
+test('Antigravity Responses preserves 429 reasons and waits only on the affected model for capacity errors', async t => {
+  let now = Date.now(), reason = 'MODEL_CAPACITY_EXHAUSTED', delay = '7.5s';
+  const store = storeOf(), provider = { id: 'antigravity', name: 'Antigravity', type: 'google-code-assist', oauth: { mode: 'antigravity' } };
+  const model = 'gemini-4-carbon-medium', other = 'other-model';
+  const secret = await store.encryptSecret({ accessToken: 'test', projectId: 'test-project', expiresAt: now + 3600000 });
+  store.data = {
+    ...Store.defaults(), providers: [provider],
+    accounts: { ultra: { id: 'ultra', label: 'Ultra', providerId: provider.id, authType: 'oauth', secret } },
+    connections: [{ id: 'conn', slug: 'conn', accountIds: ['ultra'], defaultModel: `antigravity/${model}`, models: { [other]: `antigravity/${other}` } }],
+  };
+  const calls = [];
+  const pool = new Pool({ store, adapters, now: () => now, fetch: async (_url, init) => {
+    const requested = JSON.parse(init.body).model;
+    calls.push(requested);
+    if (requested === model && reason !== null) return json({ error: {
+      code: 429, status: 'RESOURCE_EXHAUSTED', message: 'private-upstream-detail',
+      details: [
+        ...(reason ? [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason }] : []),
+        ...(delay ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay }] : []),
+      ],
+    } }, 429);
+    return new Response('data: {"response":{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}}\n\n');
+  } });
+  new Manager({ store, pool });
+  const server = createServer({ store, pool, adapters });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const request = requested => fetch(`http://127.0.0.1:${server.address().port}/c/conn/v1/responses`, {
+    method: 'POST', headers: { authorization: `Bearer ${store.data.gatewayKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: requested, input: 'Reply with OK.', stream: true }),
+  });
+  const limited = async (requested, code, seconds) => {
+    const response = await request(requested);
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get('retry-after'), String(seconds));
+    const { error } = await response.json();
+    assert.equal(error.code, code);
+    assert.ok(error.message.includes(`${seconds} saniye`));
+    assert.ok(!error.message.includes('private-upstream-detail'));
+  };
+  await limited(model, 'model_capacity_exhausted', 8);
+  now += 2000;
+  await limited(model, 'model_capacity_exhausted', 6);
+  const unaffected = await request(other);
+  assert.equal(unaffected.status, 200);
+  assert.match(await unaffected.text(), /response.completed/);
+  assert.deepEqual(calls, [model, other]);
+  now += 5500;
+  reason = null;
+  const recovered = await request(model);
+  assert.equal(recovered.status, 200);
+  assert.match(await recovered.text(), /response.completed/);
+
+  reason = 'QUOTA_EXCEEDED'; delay = '23s';
+  await limited(model, 'insufficient_quota', 23);
+  await limited(other, 'insufficient_quota', 23);
+  assert.deepEqual(calls, [model, other, model, model]);
+  now += 23000;
+
+  reason = ''; delay = '';
+  await limited(model, 'rate_limit_exceeded', 8);
+  await limited(model, 'rate_limit_exceeded', 8);
+  now += 8000;
+  await limited(model, 'rate_limit_exceeded', 16);
+  assert.equal(calls.length, 6);
+  now += 16000;
+  reason = null;
+  const afterBackoff = await request(model);
+  assert.equal(afterBackoff.status, 200);
+  await afterBackoff.text();
+  reason = '';
+  await limited(model, 'rate_limit_exceeded', 8);
+});
+
+test('native Gemini Gateway preserves Antigravity tool signatures, stream formats, and account routing', async t => {
+  const store = storeOf();
+  const provider = { id: 'antigravity', name: 'Antigravity', type: 'google-code-assist', oauth: { mode: 'antigravity' } };
+  const model = 'gemini-4-carbon-medium', id = `${provider.id}/${model}`;
+  const secret = await store.encryptSecret({ accessToken: 'ultra-token', projectId: 'test-project', expiresAt: Date.now() + 3600000 });
+  store.data = {
+    ...Store.defaults(), providers: [provider],
+    accounts: { ultra: { id: 'ultra', label: 'Ultra', providerId: provider.id, authType: 'oauth', secret } },
+    connections: [{ id: 'conn', slug: 'native', accountIds: ['ultra'], defaultModel: id, apiKey: 'connection-key' }],
+  };
+  const frame = {
+    candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'read_file', args: { path: 'test.txt' } }, thoughtSignature: 'native-signature' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 3 },
+  };
+  const body = {
+    systemInstruction: { parts: [{ text: 'Use the file tool.' }] },
+    contents: [{ role: 'user', parts: [{ text: 'Read test.txt.' }] }, frame.candidates[0].content],
+    tools: [{ functionDeclarations: [{ name: 'read_file', parametersJsonSchema: { type: 'object' } }] }],
+    generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } },
+  };
+  const calls = [];
+  const mockUpstream = async (url, init) => {
+    assert.equal(init.headers.authorization, 'Bearer ultra-token');
+    const incoming = JSON.parse(init.body);
+    assert.equal(incoming.project, 'test-project');
+    assert.equal(incoming.model, model);
+    calls.push(url);
+    const reply = { response: frame };
+    return url.endsWith('alt=sse') ? new Response(`data: ${JSON.stringify(reply)}\n\n`) : json(reply);
+  };
+  const pool = new Pool({ store, adapters, fetch: mockUpstream });
+  const manager = new Manager({ store, pool });
+  const server = createServer({ store, pool, adapters });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const port = server.address().port;
+  const profile = await manager.applyCli('conn', { target: 'gateway-gemini', port, write: false });
+  const base = profile.gateway.baseUrl;
+  const headers = profile.gateway.requests[0].headers;
+  assert.equal(base, `http://127.0.0.1:${port}/c/native/v1beta`);
+  const denied = await fetch(`${base}/models`);
+  assert.equal(denied.status, 401);
+  assert.equal((await denied.json()).error.status, 'UNAUTHENTICATED');
+  const list = await fetch(`${base}/models`, { headers }).then(r => r.json());
+  assert.deepEqual(list.models.map(m => m.name), [`models/${id}`]);
+  const post = url => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  pool.fetch = async (url, init) => {
+    assert.deepEqual(JSON.parse(init.body).request, body);
+    return mockUpstream(url, init);
+  };
+  const single = await post(profile.gateway.requests[0].url);
+  assert.equal(single.headers.get('x-syzer-account'), 'Ultra');
+  assert.deepEqual(await single.json(), frame);
+  const sse = await post(`${base}/models/${id}:streamGenerateContent?alt=sse`);
+  assert.match(sse.headers.get('content-type'), /^text\/event-stream/);
+  assert.equal((await sse.text()).trim(), `data: ${JSON.stringify(frame)}`);
+  const array = await post(`${base}/models/${id}:streamGenerateContent`);
+  assert.deepEqual(await array.json(), [frame]);
+  assert.deepEqual(calls, [
+    `${googleBase('antigravity')}/v1internal:generateContent`,
+    `${googleBase('antigravity')}/v1internal:streamGenerateContent?alt=sse`,
+    `${googleBase('antigravity')}/v1internal:streamGenerateContent?alt=sse`,
+  ]);
+  assert.deepEqual(store.get().accounts.ultra.stats, { requests: 3, input: 36, output: 9 });
+  pool.fetch = mockUpstream;
+  const check = await manager.checkSetup({ connectionId: 'conn', origin: `http://127.0.0.1:${port}`, apiKey: 'connection-key', protocol: 'gemini' }, port);
+  assert.equal(check.ok, true);
 });

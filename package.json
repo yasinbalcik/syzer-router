@@ -1,6 +1,6 @@
 {
   "name": "syzer-router",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Syzer Router: çoklu provider, çoklu API anahtarı ve CLI yönlendirme masaüstü programı",
   "private": true,
   "type": "module",
@@ -14,12 +14,13 @@
     "test:web": "electron scripts/smoke-web.cjs",
     "test:expansion": "electron scripts/smoke-expansion.cjs",
     "test:native": "electron scripts/smoke-native-expansion.cjs",
+    "test:capacity": "electron scripts/smoke-capacity-public.cjs",
     "test:startup": "electron scripts/smoke-startup.cjs && electron scripts/smoke-startup.cjs --corrupt && electron scripts/smoke-startup.cjs --recover",
     "headless": "node src/headless.mjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "devDependencies": {
     "electron": "^45.2.3",
@@ -35,5 +36,7 @@
   "updateRepository": {
     "owner": "yasinbalcik",
     "repo": "syzer-router"
-  }
+  },
+  "license": "MIT",
+  "author": "yasinbalcik"
 }

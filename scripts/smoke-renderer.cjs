@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
   let pendingManual = false;
   let lastLogin, devicePending = false;
   ipcMain.handle('oauth:start', (_event, pid, input) => {
-    lastLogin = { pid, input }; started = true; pendingManual = pid === 'claude-oauth'; devicePending = ['kimi', 'github-copilot'].includes(pid);
+    lastLogin = { pid, input }; started = true; pendingManual = pid === 'claude-oauth'; devicePending = ['kimi', 'github-copilot', 'opencode-go'].includes(pid);
     return { ok: true, data: { id: 'test-login', manual: pendingManual, ...(devicePending ? { userCode: 'TEST-1234', verificationUri: 'https://github.com/login/device' } : {}) } };
   });
   ipcMain.handle('oauth:status', () => {
@@ -58,7 +58,14 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('oauth:submit', (_event, id, code) => { assert.equal(code, 'test-code#state'); pendingManual = false; return { ok: true, data: { status: 'complete' } }; });
   ipcMain.handle('oauth:cancel', () => ({ ok: true }));
-  ipcMain.handle('provider:models', () => ({ ok: true, data: ['gemini-test', 'claude-test'] }));
+  let releaseGrokCatalog;
+  ipcMain.handle('provider:models', (_event, providerId, ids) => {
+    if (providerId !== 'grok-test' || !ids) return { ok: true, data: ['gemini-test', 'claude-test'] };
+    if (ids.join() === 'grok-1,grok-2' && !releaseGrokCatalog) {
+      return new Promise(resolve => { releaseGrokCatalog = () => resolve({ ok: true, data: ['stale-model'] }); });
+    }
+    return { ok: true, data: ids.map(id => id === 'grok-2' ? 'grok-t2-model' : 'grok-test-model') };
+  });
   const win = new BrowserWindow({ show: false, width: 1180, height: 780, webPreferences: { preload: path.join(__dirname, '../electron/preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
   const errors = [];
   win.webContents.on('console-message', event => { if (event.level === 'error') errors.push(event.message); });
@@ -79,7 +86,7 @@ app.whenReady().then(async () => {
   }; undefined`);
   await run(`document.querySelector('#view button').click()`);
   assert.equal(await run(`document.querySelector('#dlg').open`), true);
-  assert.equal(await run(`document.querySelector('#dlg select[aria-label="Sağlayıcı"]').options.length`), 12);
+  assert.equal(await run(`document.querySelector('#dlg select[aria-label="Sağlayıcı"]').options.length`), 14);
   assert.equal(await run(`document.querySelectorAll('#dlg input[name="provider-method"]').length`), 3);
   if (process.env.SYZER_PROVIDER_PREVIEW) {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -99,7 +106,7 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelectorAll('#dlg input[name="provider-method"]').length`), 3);
   assert.equal(await run(`document.querySelector('#dlg input[name="provider-method"][value="claude-oauth"]') === null`), true);
   assert.equal(templates.some(t => t.id === 'gemini-oauth'), false);
-  for (const id of ['claude-oauth', 'grok-oauth', 'codex-oauth', 'deepseek-oauth', 'antigravity', 'kimi', 'github-copilot']) {
+  for (const id of ['claude-oauth', 'grok-oauth', 'codex-oauth', 'deepseek-oauth', 'antigravity', 'kimi', 'github-copilot', 'zcode', 'opencode-go']) {
     await run(`(() => { chooseProviderTemplate('${id}'); })()`);
     assert.equal(await run(`document.querySelector('#dlg input[placeholder="Kayıtlı public Client ID"]').parentElement.parentElement.hidden`), true);
   }
@@ -147,7 +154,7 @@ app.whenReady().then(async () => {
   await run(`document.querySelector('#dlg .actions .p').click()`);
   await until(`!document.querySelector('#dlg').open`);
   assert.equal(lastLogin.pid, 'deepseek-oauth');
-  for (const id of ['kimi', 'github-copilot']) {
+  for (const id of ['kimi', 'github-copilot', 'opencode-go', 'zcode']) {
     await run(`document.querySelector('#view > div > button, #view button').click()`);
     await run(`(() => { chooseProviderTemplate('${id}'); document.querySelector('#dlg .actions .p').click(); })()`);
     await until(`!document.querySelector('#dlg').open`);
@@ -155,6 +162,11 @@ app.whenReady().then(async () => {
     await run(`Array.from(document.querySelectorAll('.card')).find(c => c.querySelector('h2')?.textContent === ${JSON.stringify(name)}).querySelectorAll('header button')[1].click()`);
     if (id === 'kimi') await run(`document.querySelector('#dlg select[aria-label="Kimi bölgesi"]').value = 'mainland-cn'`);
     await run(`document.querySelector('#dlg .actions .p').click()`);
+    if (id === 'zcode') {
+      await until(`!document.querySelector('#dlg').open`);
+      assert.equal(lastLogin.pid, 'zcode');
+      continue;
+    }
     await until(`document.querySelector('#dlg input[aria-label="Cihaz onay kodu"]').value === 'TEST-1234'`);
     assert.equal(await run(`document.querySelector('#dlg input[aria-label="Cihaz onay kodu"]').readOnly`), true);
     if (id === 'kimi') assert.equal(lastLogin.input.region, 'mainland-cn');
@@ -186,6 +198,27 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelectorAll('.account-usage progress').length`), 1);
   assert.equal(await run(`document.querySelector('.account-usage').textContent.includes('5 saatlik')`), false);
   assert.ok(await run(`document.querySelector('.account-usage').textContent.includes('güncel veri bekleniyor')`));
+  const quotaNormalizers = await import(pathToFileURL(path.join(__dirname, '../src/quota.mjs')).href);
+  const usageFixtures = [
+    ['grok', quotaNormalizers.grokQuota({ config: { creditUsagePercent: 25, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: new Date(resetAt).toISOString() } } })],
+    ['kimi', quotaNormalizers.kimiQuota({ usage: { used: 25, limit: 100 }, limits: [{ window: { duration: 300, timeUnit: 'MINUTE' }, detail: { used: 25, limit: 100 } }] })],
+    ['zcode', quotaNormalizers.zcodeQuota({ limits: [{ type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 2000, currentValue: 500, percentage: 25 }, { type: 'CREDIT_LIMIT', unit: 6, number: 1, percentage: 25 }, { type: 'TIME_LIMIT', unit: 5, number: 1, percentage: 25 }] })],
+    ['opencode-go', quotaNormalizers.opencodeQuota({ usage: { rolling: { percent: 25 }, weekly: { percent: 25 }, monthly: { percent: 25 } } })],
+  ];
+  for (const [id, quota] of usageFixtures) {
+    const originalLength = state.providers.length;
+    state.providers.push({ id: `usage-${id}`, name: id, baseUrl: 'https://example.test', type: 'openai', oauth: { mode: id }, accounts: [{ id: `usage-${id}`, label: id, authType: 'oauth', enabled: true, stats: { requests: 0, input: 0, output: 0 }, quota: { ...quota, checkedAt: Date.now(), updatedAt: Date.now() } }] });
+    await run('load()');
+    await run(`Array.from(document.querySelectorAll('[data-account-id="usage-${id}"] button')).find(b => b.textContent === 'Kullanım').click()`);
+    assert.equal(await run(`document.querySelectorAll('#dlg progress').length`), quota.windows.length);
+    assert.ok(await run(`document.querySelector('#dlg').textContent.includes('Kalan %75')`));
+    assert.equal(await run(`document.querySelector('#dlg .actions .p').textContent`), 'Kullanımı sorgula');
+    await run(`document.querySelector('#dlg .actions .p').click()`);
+    await until(`document.querySelector('#dlg').textContent.includes('Test HTTP 429')`);
+    assert.equal(await run(`document.querySelectorAll('#dlg progress').length`), quota.windows.length);
+    await run(`document.querySelector('#dlg').close()`);
+    state.providers.length = originalLength;
+  }
   state.providers[0].catalog = ['gpt-6-luna', 'gpt-6-sol'];
   await run('load()');
   await run(`document.querySelector('#nav button[data-tab="connections"]').click(); document.querySelector('#view button').click()`);
@@ -247,13 +280,21 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelector('#dlg input[value="grok-off"]').disabled`), true);
   await run(`document.querySelector('#dlg button[aria-label="Grok t2 yukarı taşı"]').click()`);
   assert.equal(await run(`document.querySelector('#dlg .connection-account').dataset.accountId`), 'grok-2');
+  await run(`document.querySelector('#dlg input[value="grok-1"]').click()`);
+  await until(`document.querySelector('#dlg select[aria-label="Kullanılacak model"]').value === 'grok-test/grok-t2-model'`);
+  releaseGrokCatalog();
+  await run(`new Promise(resolve => setTimeout(resolve, 50))`);
+  assert.deepEqual(await run(`Array.from(document.querySelector('#dlg select[aria-label="Kullanılacak model"]').options, o => o.value)`), ['', 'grok-test/grok-t2-model']);
+  await run(`document.querySelector('#dlg input[value="grok-1"]').click()`);
   if (process.env.SYZER_POOL_PREVIEW) {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await require('node:fs/promises').writeFile(process.env.SYZER_POOL_PREVIEW, (await win.webContents.capturePage()).toPNG());
   }
   await run(`document.querySelector('#dlg input[value="grok-2"]').click(); document.querySelector('#dlg input[value="grok-1"]').click(); document.querySelector('#dlg .actions .p').click()`);
   assert.ok(await run(`document.querySelector('#dlg [role="status"]').textContent.includes('En az bir etkin hesap')`), await run(`document.querySelector('#dlg').textContent`));
-  await run(`document.querySelector('#dlg input[value="grok-2"]').click(); document.querySelector('#dlg input[value="grok-1"]').click(); document.querySelector('#dlg .actions .p').click()`);
+  await run(`document.querySelector('#dlg input[value="grok-2"]').click(); document.querySelector('#dlg input[value="grok-1"]').click()`);
+  await until(`!document.querySelector('#dlg select[aria-label="Kullanılacak model"]').disabled && Array.from(document.querySelector('#dlg select[aria-label="Kullanılacak model"]').options).some(o => o.value === 'grok-test/grok-t2-model')`);
+  await run(`(() => { const m = document.querySelector('#dlg select[aria-label="Kullanılacak model"]'); m.value = 'grok-test/grok-t2-model'; m.dispatchEvent(new Event('change')); document.querySelector('#dlg .actions .p').click(); })()`);
   await until(`document.querySelector('#dlg').textContent.includes('Test profili oluşturuldu')`);
   assert.deepEqual(state.connections[0].accountIds, ['grok-2', 'grok-1']);
   await run(`document.querySelector('#dlg').close(); Array.from(document.querySelectorAll('#view button')).find(b => b.textContent === 'Düzenle').click()`);

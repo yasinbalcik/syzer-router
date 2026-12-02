@@ -2,6 +2,8 @@ import openai from './openai.mjs';
 import responses from './responses.mjs';
 import anthropic from './anthropic.mjs';
 import { authenticatedJson, deviceHeaders, kimiBase } from '../device-oauth.mjs';
+import { kimiQuota } from '../quota.mjs';
+import { usageJson, requireUsage } from '../provider-usage.mjs';
 
 const catalogs = new Map();
 async function catalog(account, fetch) {
@@ -24,10 +26,9 @@ export default {
     return adapter.stream.call(this, chat, model, account, { ...options, provider: { ...options.provider, baseUrl: kimiBase(account.secret.region) } });
   },
   async models(account, { fetch }) { return (await catalog(account, fetch)).map(m => m.id).filter(Boolean); },
-  async quota(account, { fetch }) {
-    const data = await authenticatedJson(`${kimiBase(account.secret.region)}/usages`, account.secret.accessToken, { fetch });
-    const buckets = Object.entries(data.usages || {}).map(([modelId, q]) => ({ modelId,
-      remainingFraction: Number(q?.limit) > 0 && Number.isFinite(Number(q.used)) ? Math.max(0, 1 - Number(q.used) / Number(q.limit)) : undefined }));
-    return { buckets };
+  async quota(account, { fetch, now = Date.now() }) {
+    const data = await usageJson(`${kimiBase(account.secret.region)}/usages`, { fetch, name: 'Kimi',
+      headers: { ...deviceHeaders('kimi', account.secret.deviceId), authorization: `Bearer ${account.secret.accessToken}` } });
+    return requireUsage(kimiQuota(data, now), 'Kimi');
   },
 };

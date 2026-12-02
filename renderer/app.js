@@ -33,17 +33,18 @@ const closeBtn = d => h('button', { class: 'b', type: 'button', onclick: () => d
 async function load() { S = await window.api.state(); $('#gate-url').textContent = window.api.browser ? location.host : `127.0.0.1:${S.port}`; render(); }
 function render() {
   const scrollTop = $('#view').parentElement.scrollTop;
-  $('#view').replaceChildren(({ setup: setupPage, devices: devicesPage, requests: requestsPage, backup: backupPage, overview, providers, connections, combos, activity: activityPage, analytics: analyticsPage, diagnostics: diagnosticsPage, settings })[tab]());
+  $('#view').replaceChildren(({ capacity: capacityPage, sharing: publicSharesPage, setup: setupPage, devices: devicesPage, requests: requestsPage, backup: backupPage, overview, providers, connections, combos, activity: activityPage, analytics: analyticsPage, diagnostics: diagnosticsPage, settings })[tab]());
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'); });
-  $('#page-title').textContent = ({ setup:'Kurulum sihirbazı', devices: 'Cihazlar', requests: 'Canlı istekler', backup: 'Yedekleme', overview: 'Genel bakış', providers: 'Sağlayıcılar', connections: 'Bağlantılar', combos: 'Yedek zincirleri', activity: 'Etkinlik', analytics: 'Kullanım analizi', diagnostics: 'Teşhis', settings: 'Ayarlar' })[tab];
+  $('#page-title').textContent = ({ capacity: 'Hesap kapasitesi', sharing: 'İnternetten paylaş', setup:'Kurulum sihirbazı', devices: 'Cihazlar', requests: 'Canlı istekler', backup: 'Yedekleme', overview: 'Çalışma alanı', providers: 'Sağlayıcılar', connections: 'Bağlantılar', combos: 'Yedek zincirleri', activity: 'Etkinlik', analytics: 'Kullanım analizi', diagnostics: 'Teşhis', settings: 'Ayarlar' })[tab];
   $('#view').parentElement.scrollTop = scrollTop;
 }
 function navigate(next) { tab = next; $('#view').parentElement.scrollTop = 0; render(); }
 const ago = time => !time ? 'Henüz kullanılmadı' : Date.now() - time < 60000 ? 'Az önce' : Date.now() - time < 3600000 ? `${Math.floor((Date.now() - time) / 60000)} dk önce` : fmt(time);
+const waitText = ms => ms < 60000 ? `${Math.ceil(ms / 1000)} sn` : `${Math.ceil(ms / 60000)} dk`;
 function pageHead(kicker, title, description, actions) { return h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'eyebrow' }, kicker), h('h1', {}, title), h('p', { class: 'sub' }, description)), h('div', { class: 'row' }, actions)); }
 function eventText(e) {
   if (e.type === 'request_error') return e.diagnosis || 'İstek tamamlanamadı';
-  if (e.type === 'account_limited') return `${e.accountLabel} · ${e.reason === 'quota' ? 'Kota veya bakiye doldu' : e.reason === 'auth' ? 'Anahtar / hesap doğrulaması reddedildi' : e.reason==='model_access' ? 'Yalnız bu modele erişim reddedildi' : 'Kullanım limiti'}${e.until ? e.until > Date.now() ? ` · ${Math.ceil((e.until - Date.now()) / 60000)} dk bekleme` : ' · Bekleme süresi doldu' : ''}`;
+  if (e.type === 'account_limited') return `${e.accountLabel} · ${e.reason === 'model_capacity' ? e.diagnosis || 'Model kapasitesi geçici olarak dolu' : e.reason === 'quota' ? 'Kota veya bakiye doldu' : e.reason === 'auth' ? 'Anahtar / hesap doğrulaması reddedildi' : e.reason==='model_access' ? 'Yalnız bu modele erişim reddedildi' : 'Kullanım limiti'}${e.until ? e.until > Date.now() ? ` · ${waitText(e.until - Date.now())} bekleme` : ' · Bekleme süresi doldu' : ''}`;
   if (e.type === 'route_changed') return `${[e.previousProviderName, e.previousAccountLabel || 'Önceki hesap'].filter(Boolean).join(' · ')} → ${[e.providerName, e.accountLabel].filter(Boolean).join(' · ')}`;
   if (e.type === 'route_started') return `${e.accountLabel} ile yönlendirme başladı`;
   if (e.type === 'quota_low') return `${e.accountLabel} · Kalan kota %${Math.round(e.remainingPercent)}`;
@@ -55,14 +56,7 @@ function eventList(events) {
   return events.length ? h('div', { class: 'event-list' }, events.map(e => h('div', { class: 'event-row' }, h('span', { class: `event-dot ${['account_limited', 'quota_low'].includes(e.type) || e.ok === false ? 'warning' : ''}` }, e.type === 'route_changed' ? '⇄' : e.type === 'launched' ? '↗' : e.type === 'quota_low' ? '!' : '✓'), h('div', { class: 'grow' }, h('b', {}, eventText(e)), h('div', { class: 'small mut' }, e.connectionId ? e.connectionName : e.providerName || 'Kota bildirimi', e.model ? ` · ${e.model}` : '')), h('time', { class: 'small mut', title: fmt(e.at) }, ago(e.at))))) : h('div', { class: 'empty compact' }, h('span', { class: 'empty-symbol' }, '◷'), h('h2', {}, 'Henüz bir etkinlik yok'), h('p', {}, 'Bağlantıları kullandıkça geçişler ve test sonuçları burada görünür.'));
 }
 function overview() {
-  const accounts = S.providers.flatMap(p => p.accounts), ready = S.connections.filter(c => c.runtime?.ready).length;
-  const wrap = h('div', {}, pageHead('HER ŞEY YERLİ YERİNDE', 'Kontrol sizde.', 'Hesaplarınız, modelleriniz ve uygulamalarınız. Tek bir sakin çalışma alanı.', h('button', { class: 'b p', onclick: () => { navigate('connections'); connDialog(); } }, '+ Yeni bağlantı')));
-  wrap.append(h('div', { class: 'metrics' }, [[S.connections.length, 'Bağlantı', `${ready} kullanıma hazır`, '⌘'], [accounts.filter(a => a.enabled).length, 'Etkin hesap', `${S.providers.length} sağlayıcıda`, '◈'], [accounts.filter(a => a.blocked).length, 'Bekleyen hesap', 'Limit ve kota beklemeleri', '◷'], [S.combos.length, 'Yedek zinciri', 'Modeller arasında süreklilik', '⇄']].map(([value, label, detail, icon]) => h('div', { class: 'metric' }, h('div', { class: 'row between' }, h('span', { class: 'mut' }, label), h('span', { class: 'metric-icon' }, icon)), h('strong', {}, value), h('div', { class: 'small mut' }, detail)))));
-  wrap.append(h('div', { class: 'section-heading' }, h('h2', {}, 'Bağlantılarınız'), h('button', { class: 'text-button', onclick: () => navigate('connections') }, 'Tümünü gör →')));
-  if (S.connections.length) wrap.append(h('div', { class: 'connection-grid' }, S.connections.slice(0, 4).map(connectionCard)));
-  else wrap.append(h('div', { class: 'card empty' }, h('span', { class: 'empty-symbol' }, '⌘'), h('h2', {}, 'İlk bağlantınızla başlayın'), h('p', {}, 'Bir sağlayıcı hesabını, kullanacağınız uygulama ve modelle bir araya getirin.'), h('button', { class: 'b', onclick: () => navigate('providers') }, 'Sağlayıcılara git')));
-  wrap.append(h('div', { class: 'card activity-card' }, h('header', {}, h('h2', {}, 'Son etkinlik'), h('button', { class: 'text-button', onclick: () => navigate('activity') }, 'Geçmişi aç →')), eventList((S.activity || []).slice(0, 5))));
-  return wrap;
+  return workspacePage();
 }
 function activityPage() {
   const filter = h('select', { 'aria-label': 'Etkinlik bağlantı filtresi', onchange: e => { activityFilter = e.target.value; render(); } }, h('option', { value: '' }, 'Tüm bağlantılar'), S.connections.map(c => h('option', { value: c.id }, c.name)));
@@ -181,6 +175,7 @@ function providers() {
         h('span', { class: 'small' }, a.hint || '+ Not ekle…')),
       quotaText(a),
       h('div', { class: 'row acct-actions' },
+        h('button', { class: 'b', onclick: () => accountPlanDialog(a) }, `Tür: ${a.plan || 'unknown'}`),
         h('button', { class: 'b', title: 'Öncelik: yukarı', onclick: () => act(() => window.api.updateKey(a.id, { priority: (a.priority || 0) + 1 })) }, '↑'),
         h('button', { class: 'b', title: 'Öncelik: aşağı', onclick: () => act(() => window.api.updateKey(a.id, { priority: (a.priority || 0) - 1 })) }, '↓'),
         h('button', { class: 'b', onclick: () => quotaDialog(a.id) }, 'Kullanım'),
@@ -231,7 +226,7 @@ async function quotaDialog(accountId, autoFetch = true) {
   if(q?.note)body.append(h('p',{class:'small mut'},q.note));
   if(q?.supported===false)body.append(h('p',{class:'small mut'},'Bu sağlayıcı kullanım/bakiye sorgusunu desteklemiyor. Özel sağlayıcı için API ayarlarından sorgu adresi ekleyebilirsiniz.'));
   if (q?.credits?.unlimited || Number.isFinite(q?.credits?.balance)) body.append(h('p', {}, `Ek kredi: ${q.credits.unlimited ? 'Sınırsız' : num(q.credits.balance)}`));
-  if (q?.extraUsage) body.append(h('p', {}, `Ek kullanım: ${num(q.extraUsage.used)} / ${num(q.extraUsage.limit)} ${q.extraUsage.currency || 'kredi'}`));
+  if (q?.extraUsage) body.append(h('p', {}, `Ek kullanım: ${Number.isFinite(q.extraUsage.used) ? num(q.extraUsage.used) : '?'} / ${Number.isFinite(q.extraUsage.limit) ? num(q.extraUsage.limit) : '?'} ${q.extraUsage.currency || 'kredi'}`));
   if (!windows.length && !q?.balance && !q?.error) body.append(h('p', { class: 'mut small' }, q?.checkedAt ? 'Sağlayıcı bu hesap için dönem ve reset bilgisi paylaşmıyor.' : 'Kullanım bilgisi henüz sorgulanmadı.'));
   body.append(h('p', { class: 'mut small' }, `Son başarılı güncelleme: ${fmt(q?.updatedAt)} · Son sorgu: ${fmt(q?.checkedAt)}`),
     h('p', { class: 'mut small' }, 'Açılışta ve 5 dakikada bir otomatik güncellenir. Reset zamanları yerel saatinize göredir.'));
@@ -240,8 +235,8 @@ async function quotaDialog(accountId, autoFetch = true) {
     try {
       await window.api.checkKey(a.id); await load();
       if (d.open && d.querySelector('.quota-details') === body) quotaDialog(a.id, false);
-    } catch (err) { toast(err.message); } finally { e.target.disabled = false; e.target.textContent = 'Şimdi güncelle'; }
-  } }, 'Şimdi güncelle')]);
+    } catch (err) { toast(err.message); } finally { e.target.disabled = false; e.target.textContent = 'Kullanımı sorgula'; }
+  } }, 'Kullanımı sorgula')]);
   if (autoFetch && !q?.checkedAt) d.querySelector('.actions .p').click();
 }
 
@@ -293,6 +288,7 @@ function addProviderDialog() {
     ['google', 'Google / Gemini', ['antigravity', 'gemini-web', 'gemini']],
     ['deepseek', 'DeepSeek', ['deepseek-oauth', 'deepseek']],
     ['kimi', 'Kimi', ['kimi']], ['github', 'GitHub Copilot', ['github-copilot']],
+    ['zcode', 'ZCode / Z.AI', ['zcode']], ['opencode-go', 'OpenCode Go', ['opencode-go']],
     ['openrouter', 'OpenRouter', ['openrouter']], ['nvidia', 'NVIDIA NIM', ['nvidia']],
     ['groq', 'Groq', ['groq']], ['mistral', 'Mistral', ['mistral']],
     ['custom', 'Özel sağlayıcı', ['custom-openai', 'custom-anthropic']],
@@ -531,7 +527,7 @@ function connectionCard(c) {
     h('div', { class: 'connection-detail' }, h('span', { class: 'mut small' }, 'MODEL'), h('b', { class: 'model-name' }, r.model || c.defaultModel || 'Model seçilmedi')),
     h('div', { class: 'connection-detail row between' }, h('div', {}, h('span', { class: 'mut small' }, r.accountLabel ? 'SON KULLANILAN HESAP' : 'SIRADAKİ HESAP'), h('b', {}, r.accountLabel || r.next?.accountLabel || 'Henüz kullanılmadı')), h('span', { class: 'small mut' }, r.providerName || r.next?.providerName || '')),
     h('div', { class: 'quota-summary' }, h('div', { class: 'row between small' }, h('span', { class: 'mut' }, stale ? 'Son alınan kota · güncel değil' : 'Bildirilen en düşük kota'), h('b', {}, remaining === null ? 'Paylaşılmadı' : `%${num(Math.round(remaining * 10) / 10)} kaldı`)), remaining !== null ? h('progress', { class: remaining <= 20 ? 'low' : '', max: 100, value: remaining, 'aria-label': `${c.name} kalan kota` }) : h('div', { class: 'unknown-quota' }), h('div', { class: 'small mut' }, q?.updatedAt ? `Güncelleme: ${ago(q.updatedAt)}` : 'Sağlayıcı kota bilgisi paylaştığında burada görünür.')),
-    r.cooldowns?.length ? h('div', { class: 'cooldown-note' }, r.cooldowns.map(a => `${a.label}: ${a.until > Date.now() ? `${Math.ceil((a.until - Date.now()) / 60000)} dk sonra yeniden denenecek` : 'erişim bekleniyor'}`).join(' · ')) : null,
+    r.cooldowns?.length ? h('div', { class: 'cooldown-note' }, r.cooldowns.map(a => `${a.label}: ${a.until > Date.now() ? `${waitText(a.until - Date.now())} sonra yeniden denenecek` : 'erişim bekleniyor'}`).join(' · ')) : null,
     diagnosis ? h('button', { class: 'diagnosis-link', onclick: () => { diagnosticsConnection = c.id; diagnosticsMode = 'open'; navigate('diagnostics'); } }, `${diagnosis.accountLabel ? diagnosis.accountLabel + ' · ' : ''}${diagnosis.title} →`) : null,
     h('div', { class: 'small mut pool-caption' }, names ? `Hesap sırası: ${names}` : 'Otomatik geçiş · tüm etkin hesaplar'),
     h('div', { class: 'connection-meta small mut' }, h('span', {}, ago(r.at)), h('span', { class: c.test?.ok ? 'ok-text' : '' }, c.test ? `Test ${c.test.ok ? 'başarılı' : 'başarısız'} · ${ago(c.test.checkedAt)}` : 'Henüz test edilmedi')),
@@ -545,6 +541,7 @@ async function shareDialog(c) {
     await load();
     const linkField = (label, value, open = false) => h('label', {}, label, h('div', { class: 'row share-row' }, h('input', { class: 'mono', readonly: true, value, onclick: e => e.target.select() }), h('button', { class: 'b', onclick: () => act(() => window.api.copy(value), 'Kopyalandı') }, 'Kopyala'), open && window.api.browser ? h('a', { class: 'b', href: value, target: '_blank', rel: 'noreferrer' }, 'Sohbeti aç') : null));
     dialog(`${c.name} · Web / LAN paylaş`, h('div', {},
+      S.capabilities?.publicSharing ? h('button', { class: 'b p', onclick: () => publicShareDialog(c) }, 'İnternetten paylaş · süre ve limit seç') : null,
       h('p', { class: 'mut small' }, S.allowLan ? 'Diğer cihaz aynı ağa bağlı olmalı; Syzer Router açık kalmalıdır. Bağlantı anahtarı linke dahildir. Linke sahip kişiler bu bağlantıyı kullanabilir.' : 'Diğer cihazların bağlanması için önce Ayarlar → Yerel ağ erişimini açın.'),
       ...share.urls.map(url => linkField(`${networkLabel(url)} · sohbet bağlantısı`, url, true)),
       !share.urls.length ? h('p', { class: 'mut' }, 'Yerel ağ adresi bulunamadı. Wi-Fi veya Ethernet bağlantısını kontrol edin.') : null,
@@ -602,6 +599,8 @@ function connDialog(c = {}) {
   const status = h('p', { class: 'mut small', role: 'status' });
   const summary = h('div', { class: 'connection-summary' });
   let generation = 0;
+  let pickedModel = '';
+  const selectedAccountIds = p => selectedIds.filter(id => p.accounts.some(a => a.id === id && a.enabled));
   const updateSummary = () => {
     const p = S.providers.find(p => p.id === source.value);
     const ids = accountMode.value === 'selected' ? selectedIds : (p?.accounts || []).filter(a => a.enabled).map(a => a.id);
@@ -621,6 +620,7 @@ function connDialog(c = {}) {
       const check = manual ? h('input', { type: 'checkbox', name: 'connection-account', value: id, checked: active, disabled: !a?.enabled && !active, 'aria-label': a?.label || 'Silinmiş hesap', onchange: e => {
         selectedIds = e.target.checked ? [...selectedIds, id] : selectedIds.filter(i => i !== id);
         drawAccounts();
+        loadModelScope();
       } }) : null;
       const move = step => { const other = index + step; [selectedIds[index], selectedIds[other]] = [selectedIds[other], selectedIds[index]]; drawAccounts(); };
       return h('div', { class: 'connection-account', 'data-account-id': id }, check, h('span', { class: 'grow' }, `${active ? activeRank + '. ' : ''}${a?.label || 'Silinmiş hesap'}${a?.enabled ? '' : ' (kapalı / kullanılamıyor)'}`),
@@ -630,43 +630,72 @@ function connDialog(c = {}) {
     accountHelp.textContent += ' Kota veya limit hatasında sıradakine geçilir; kapalı ve bekleme süresindeki hesaplar atlanır.';
     updateSummary();
   };
-  const fillModels = list => {
+  const fillModels = (list, scoped = false) => {
     if (source.value === '__combo__') {
       model.replaceChildren(h('option', { value: '' }, 'Yedek zinciri seçin'), ...S.combos.map(c => h('option', { value: c.name }, c.name)));
       model.value = def.value.replace(/^combo:/, ''); updateSummary(); return;
     }
     const p = S.providers.find(p => p.id === source.value);
+    if (scoped && pickedModel && def.value === pickedModel && !list.includes(pickedModel.slice(p.id.length + 1))) {
+      def.value = pickedModel = '';
+    }
     model.replaceChildren(h('option', { value: '' }, list.length ? 'Model seçin' : 'Model listesi alınmalı'), ...list.map(m => h('option', { value: `${p.id}/${m}` }, m)));
     if (p && def.value.startsWith(`${p.id}/`) && !list.includes(def.value.slice(p.id.length + 1))) model.append(h('option', { value: def.value }, `${def.value.slice(p.id.length + 1)} (kayıtlı, doğrulanmadı)`));
     model.value = def.value;
-    if (!model.value && list.length === 1) { model.value = `${p.id}/${list[0]}`; def.value = model.value; }
+    if (!def.value && list.length === 1) { model.value = `${p.id}/${list[0]}`; def.value = pickedModel = model.value; }
     updateSummary();
   };
   const refresh = h('button', { class: 'b', type: 'button', onclick: async () => {
     const p = S.providers.find(p => p.id === source.value);
     if (!p) return;
+    const ids = accountMode.value === 'selected' ? selectedAccountIds(p) : null;
+    if (ids && !ids.length) return;
     const version = ++generation;
-    refresh.disabled = true; status.textContent = 'Sağlayıcının model listesi alınıyor…';
+    refresh.disabled = true;
+    if (ids) model.disabled = true;
+    status.textContent = ids ? 'Seçili hesapların model listesi alınıyor…' : 'Sağlayıcının model listesi alınıyor…';
     try {
-      const list = await window.api.fetchModels(p.id);
-      p.catalog = list;
+      const list = ids ? await window.api.fetchModels(p.id, ids) : await window.api.fetchModels(p.id);
+      if (!ids) p.catalog = list;
       if (version !== generation) return;
-      fillModels(list); status.textContent = list.length ? 'Sağlayıcının model listesi. Seçilen hesabın erişimi istek sırasında doğrulanır.' : 'Bu sağlayıcı model listesi döndürmedi. Gelişmiş ayarlardan model adresi girebilirsiniz.';
-    } catch (e) { if (version === generation) status.textContent = e.message; }
-    finally { if (version === generation) refresh.disabled = false; }
+      fillModels(list, !!ids);
+      status.textContent = list.length
+        ? ids ? 'Seçili hesaplardan alınan modeller.' : 'Sağlayıcının model listesi. Hesap erişimi istek sırasında doğrulanır.'
+        : 'Model listesi boş. Gelişmiş ayarlardan model adresi girebilirsiniz.';
+    } catch (e) {
+      if (version !== generation) return;
+      if (ids) fillModels([], true);
+      status.textContent = e.message;
+    } finally {
+      if (version === generation) model.disabled = refresh.disabled = false;
+    }
   } }, 'Modelleri getir');
-  const chooseProvider = (initial = false) => {
-    generation++; refresh.disabled = false;
+  const loadModelScope = () => {
+    generation++;
     const p = S.providers.find(p => p.id === source.value);
-    if (!initial) { if (source.value === '__combo__' || p && !def.value.startsWith(`${p.id}/`)) def.value = ''; selectedIds = (p?.accounts || []).filter(a => a.enabled).map(a => a.id); }
+    const scoped = p && accountMode.value === 'selected';
+    const hasAccounts = p?.accounts.some(a => a.enabled);
+    const canQuery = scoped ? selectedAccountIds(p).length > 0 : hasAccounts;
     model.disabled = !p && source.value !== '__combo__'; refresh.hidden = !p;
-    fillModels(p?.catalog || []); drawAccounts();
+    refresh.disabled = !canQuery;
+    fillModels(scoped ? [] : p?.catalog || [], scoped && !canQuery);
+    if (scoped) {
+      if (canQuery) refresh.click();
+      else status.textContent = 'Model listesini almak için en az bir etkin hesap seçin.';
+      return;
+    }
     status.textContent = p ? 'Modeli listeden seçin. Model erişimi, kullanılan hesabın izinlerine bağlıdır.' : source.value === '__combo__' ? 'İlk hedefin uygun hesapları kullanılamadığında sonraki model denenir. Her hedef kendi hesap havuzunu kullanır.' : 'Gelişmiş ayarlarda model / combo adresi girin. Hedef sağlayıcıların tüm etkin hesapları kullanılır.';
-    if (p?.accounts.some(a => a.enabled) && !p.catalog?.length) refresh.click();
+    if (canQuery && !p.catalog?.length) refresh.click();
+  };
+  const chooseProvider = (initial = false) => {
+    const p = S.providers.find(p => p.id === source.value);
+    if (!initial) { if (source.value === '__combo__' || p && !def.value.startsWith(`${p.id}/`)) def.value = pickedModel = ''; selectedIds = (p?.accounts || []).filter(a => a.enabled).map(a => a.id); }
+    drawAccounts();
+    loadModelScope();
   };
   source.addEventListener('change', () => chooseProvider());
-  accountMode.addEventListener('change', drawAccounts);
-  model.addEventListener('change', () => { def.value = model.value; updateSummary(); });
+  accountMode.addEventListener('change', () => { drawAccounts(); loadModelScope(); });
+  model.addEventListener('change', () => { def.value = pickedModel = model.value; updateSummary(); });
   def.addEventListener('input', updateSummary); cli.addEventListener('change', updateSummary);
   const strategy = h('select', { 'aria-label': 'Yönlendirme stratejisi' }, ...[['ordered','Öncelik sırası'],['fastest','En hızlı yanıt'],['quota','Kotası en yüksek hesap'],['balanced','Hesaplara dengeli dağıt']].map(([value,label])=>h('option',{value},label)));
   strategy.value = c.routingStrategy || 'ordered';
@@ -676,15 +705,17 @@ function connDialog(c = {}) {
   dialog(c.id ? 'Bağlantıyı düzenle' : 'Yeni bağlantı', h('div', {}, targetsDatalist(), h('p', { class: 'mut small' }, 'Uygulama veya Gateway çıktı biçimini seçin; sağlayıcı ve hesap geçişlerini ayarlayın.'), h('label', {}, '1. Uygulama / Gateway çıktı biçimi', cli), h('label', {}, '2. Hangi sağlayıcıdan?', source), accountSection, h('label', {}, '3. Hangi model?', model), refresh, status, summary, advanced),
     d => [closeBtn(d), h('button', { class: 'b p', onclick: async () => {
       if (!S.capabilities?.orderedAccountPools) { status.textContent = 'Hesap havuzu ayarını kaydetmek için Syzer Router’ı sistem tepsisinden Çık ile tamamen kapatıp yeniden açın. Arka plan eski sürümle çalışıyor.'; return; }
-      if (!def.value.trim()) { status.textContent = 'Devam etmek için bir model seçin.'; model.focus(); return; }
       const p = S.providers.find(p => p.id === source.value);
-      if (p && !def.value.startsWith(`${p.id}/`)) { status.textContent = 'Model adresi seçilen sağlayıcıya ait olmalı. Combo için elle yönlendirmeyi seçin.'; return; }
-      if (p && accountMode.value === 'selected' && !selectedIds.some(id => accounts.find(a => a.id === id)?.enabled)) { status.textContent = 'En az bir etkin hesap seçin.'; return; }
+      if (p && accountMode.value === 'selected' && !selectedAccountIds(p).length) { status.textContent = 'En az bir etkin hesap seçin.'; return; }
+      if (p && accountMode.value === 'selected' && refresh.disabled) return;
       if (p && accountMode.value === 'all' && !p.accounts.some(a => a.enabled)) { status.textContent = 'Bu sağlayıcıya etkin bir hesap ekleyin.'; return; }
+      if (!def.value.trim()) { status.textContent = 'Devam etmek için bir model seçin.'; model.focus(); return; }
+      if (p && !def.value.startsWith(`${p.id}/`)) { status.textContent = 'Model adresi seçilen sağlayıcıya ait olmalı. Combo için elle yönlendirmeyi seçin.'; return; }
       const models = {}; for (const line of map.value.split('\n')) { const [a, ...b] = line.split('='); if (a?.trim() && b.join('=').trim()) models[a.trim()] = b.join('=').trim(); }
       const button = d.querySelector('.actions .p'); button.disabled = true;
       try {
         const id = await window.api.saveConnection({ id: c.id, slug: c.slug, name: name.value.trim() || `${S.cliTargets.find(t => t.id === cli.value)?.name || 'Bağlantı'} · ${def.value.split('/').slice(1).join('/') || def.value}`, defaultModel: def.value.trim(), models, routingStrategy: strategy.value, accountIds: p && accountMode.value === 'selected' ? selectedIds : null, apiKey: key.value.trim() || null, cli: cli.value });
+        workspaceSelection = id; sessionStorage.setItem('syzer-workspace', id);
         await load();
         cliDialog(S.connections.find(conn => conn.id === id));
       } catch (e) { status.textContent = e.message; button.disabled = false; }
@@ -696,7 +727,15 @@ async function gatewayPanel(c, target) {
   const share = await window.api.shareConnection(c.id);
   if (tab === 'setup') S = await window.api.state(); else await load();
   if (!share.gateways?.length) throw new Error('Gateway çıktılarını almak için programı tepsiden Çık ile kapatıp yeniden açın.');
-  const protocol = target === 'gateway-anthropic' ? 'anthropic' : 'openai';
+  const protocol = target.slice('gateway-'.length);
+  if (!share.gateways[0].profiles[protocol]) throw new Error('Bu Gateway çıkışı için Syzer Router’ı tepsiden kapatıp yeniden açın.');
+  const name = S.cliTargets.find(t => t.id === target)?.name;
+  const baseLabel = { anthropic: 'Anthropic Base URL · /v1 otomatik eklenir', gemini: 'Gemini Base URL · /v1beta dahil', openai: 'OpenAI Base URL' }[protocol];
+  const authHelp = {
+    anthropic: 'Kimlik doğrulama x-api-key başlığıyla yapılır. anthropic-version başlığı 2023-06-01 olmalıdır.',
+    gemini: 'DeepSeek Harness içinde API protokolü olarak Gemini API’yi seçin. Bu çıkış Gemini API ve Google OAuth modellerini destekler. Anahtar x-goog-api-key başlığıyla gönderilir.',
+    openai: 'Kimlik doğrulama Authorization: Bearer <bağlantı anahtarı> başlığıyla yapılır. İstemcinize uygun Chat Completions veya Responses adresini kullanın.',
+  }[protocol];
   const address = h('select', { 'aria-label': 'Gateway ağ adresi' }, share.gateways.map((g, i) => h('option', { value: g.origin }, `${g.label || (i === 0 ? 'Bu bilgisayar' : 'Yerel ağ')} · ${g.origin}`)));
   address.value = window.api.browser && share.gateways.some(g => g.origin === location.origin) ? location.origin : S.allowLan && share.gateways.length > 1 ? share.gateways[1].origin : share.gateways[0].origin;
   const detail = h('div', { class: 'gateway-details' });
@@ -708,20 +747,20 @@ async function gatewayPanel(c, target) {
     const config = { protocol: g.protocol, baseURL: g.baseUrl, apiKey: g.apiKey, model: g.model, endpoints: Object.fromEntries(g.requests.map(r => [r.name, r.url])) };
     detail.replaceChildren(
       h('p', { class: 'small mut' }, address.value === share.gateways[0].origin ? 'Bu adres yalnız Syzer Router’ın çalıştığı bilgisayar içindir.' : !S.allowLan ? 'Bu adres için Ayarlar → Yerel ağ erişimini açın.' : vpn ? 'Bu adres sanal ağ içindir. Diğer cihaz da aynı VPN / Hamachi ağına bağlı olmalı. Aynı modem ağı için Yerel ağ adresini seçin.' : 'Bu adresi aynı modem / Wi-Fi ağındaki diğer cihazlarda kullanabilirsiniz.'),
-      field(protocol === 'anthropic' ? 'Anthropic Base URL · /v1 otomatik eklenir' : 'OpenAI Base URL', g.baseUrl),
+      field(baseLabel, g.baseUrl),
       field('Bağlantı API anahtarı', g.apiKey, true), field('Model', g.model),
       ...g.requests.map(r => field(`${r.name} · POST`, r.url)), field('Model listesi · GET', g.modelsUrl),
-      h('p', { class: 'small mut' }, protocol === 'anthropic' ? 'Kimlik doğrulama: x-api-key. İstek başlığı: anthropic-version: 2023-06-01. Tam URL isteyen uygulamalarda yukarıdaki Messages adresini kullanın.' : 'Kimlik doğrulama: Authorization: Bearer <bağlantı anahtarı>. Chat Completions veya Responses adresini uygulamanızın desteklediği biçime göre seçin.'),
+      h('p', { class: 'small mut' }, authHelp),
       h('button', { class: 'b', type: 'button', onclick: () => copy(JSON.stringify(config, null, 2)) }, 'Bağlantı JSON’unu kopyala'),
       ...g.requests.map(r => h('details', { class: 'provider-advanced' }, h('summary', {}, `${r.name} · örnek HTTP isteği`), h('div', {},
-        h('pre', { class: 'mono' }, `${r.method} ${r.url}\n${Object.entries(r.headers).map(([key, value]) => `${key}: ${key === 'authorization' ? 'Bearer <bağlantı API anahtarı>' : key === 'x-api-key' ? '<bağlantı API anahtarı>' : value}`).join('\n')}\n\n${JSON.stringify(r.body, null, 2)}`),
+        h('pre', { class: 'mono' }, `${r.method} ${r.url}\n${Object.entries(r.headers).map(([key, value]) => `${key}: ${key === 'authorization' ? 'Bearer <bağlantı API anahtarı>' : ['x-api-key', 'x-goog-api-key'].includes(key) ? '<bağlantı API anahtarı>' : value}`).join('\n')}\n\n${JSON.stringify(r.body, null, 2)}`),
         h('button', { class: 'b', type: 'button', onclick: () => copy(JSON.stringify(r, null, 2)) }, 'HTTP isteğini JSON olarak kopyala')))),
-      h('p', { class: 'small mut' }, 'Kopyalanan JSON bağlantı anahtarını içerir. Sağlayıcı yanıtları bu API biçimine çevrilir; hesap geçişleri ve yedek zincirleri korunur. Akış için stream: true kullanabilirsiniz.'));
+      h('p', { class: 'small mut' }, protocol === 'gemini' ? 'Kopyalanan JSON bağlantı anahtarını içerir. Akış için Stream Generate Content adresini kullanın.' : 'Kopyalanan JSON bağlantı anahtarını içerir. Akış için stream: true kullanabilirsiniz.'));
   };
   address.addEventListener('change', draw); draw();
   const key = h('input',{type:'password',value:share.apiKey,'aria-label':'Kontrol edilecek API anahtarı'}), result=h('div',{role:'status'});
   const check=h('button',{class:'b p',onclick:async()=>{check.disabled=true;result.textContent='Ağ, anahtar ve model kontrol ediliyor…';try{const r=await window.api.checkSetup({connectionId:c.id,origin:address.value,apiKey:key.value.trim(),protocol}); result.replaceChildren(...r.steps.map(s=>h('p',{class:s.ok?'ok-text':'bad'},`${s.ok?'✓':'!'} ${s.label} · ${s.detail}`)));}catch(e){result.textContent=e.message;}finally{check.disabled=false;}}},'Bağlantıyı kontrol et');
-  return h('div', { class: 'gateway-output' }, h('h2', {}, protocol === 'anthropic' ? 'Anthropic uyumlu Gateway' : 'OpenAI uyumlu Gateway'), h('label', {}, 'Kullanılacak ağ adresi', address), detail,h('h3',{},'Kurulum kontrolü'),h('label',{},'Bu bağlantının veya cihazın API anahtarı',key),h('p',{class:'small mut'},'Kontrol küçük bir gerçek model isteği gönderir. Diğer cihazın ağ erişimi o cihazdan ayrıca doğrulanmalıdır.'),check,result);
+  return h('div', { class: 'gateway-output' }, h('h2', {}, name), h('label', {}, 'Kullanılacak ağ adresi', address), detail,h('h3',{},'Kurulum kontrolü'),h('label',{},'Bu bağlantının veya cihazın API anahtarı',key),h('p',{class:'small mut'},'Kontrol küçük bir gerçek model isteği gönderir. Diğer cihazın ağ erişimi o cihazdan ayrıca doğrulanmalıdır.'),check,result);
 }
 function cliDialog(c) {
   const out = h('div', {});
@@ -915,7 +954,7 @@ function backupPage() {
 function setupPage() {
   if (!S.capabilities?.gatewayExpansion) return expansionRestartNotice();
   const connection=h('select',{'aria-label':'Kurulum bağlantısı'},S.connections.map(c=>h('option',{value:c.id},c.name)));
-  const client=h('select',{'aria-label':'API protokolü'},h('option',{value:'gateway-openai'},'OpenAI'),h('option',{value:'gateway-anthropic'},'Anthropic'));
+  const client=h('select',{'aria-label':'API protokolü'},h('option',{value:'gateway-openai'},'OpenAI'),h('option',{value:'gateway-anthropic'},'Anthropic'),h('option',{value:'gateway-gemini'},'Gemini'));
   const out=h('div'),status=h('p',{role:'status'});
   const reset=()=>{out.replaceChildren();status.textContent='Seçime ait bilgileri görmek için Kurulum bilgilerini hazırla düğmesine basın.';};
   client.addEventListener('change',reset);connection.addEventListener('change',reset);
@@ -925,6 +964,7 @@ function setupPage() {
 function expansionRestartNotice() {
   return h('div',{class:'card'},h('h2',{},'Programı tamamen yeniden başlatın'),h('p',{},'Arayüz güncel, çalışan arka plan eski sürümde. Cihaz kaydı, kurulum kontrolü ve yedekleme için sistem tepsisindeki Syzer Router simgesinden Çık seçin; ardından Baslat.cmd ile açın.'),h('p',{class:'small mut'},'Pencerenin X düğmesi programı tepsiye indirir. Sayfayı yenilemek arka planı güncellemez.'));
 }
-$('#refresh-state').addEventListener('click', () => load().catch(e => toast(e.message)));
+initializeWorkspaceChrome();
+$('#refresh-state').addEventListener('click', e => workspaceTask(e.currentTarget, '', () => load()));
 load().catch(e => { $('#view').replaceChildren(h('div', { class: 'card empty' }, 'Başlatılamadı: ' + e.message)); });
 setInterval(() => { if (!$('#dlg').open && !['settings','backup','setup'].includes(tab) && !document.activeElement?.matches('input,select,textarea') && !document.querySelector('details[open]')) load().catch(() => {}); }, 5000);

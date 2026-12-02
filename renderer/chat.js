@@ -1,7 +1,7 @@
 'use strict';
 const $ = s => document.querySelector(s), slug = location.pathname.split('/').pop();
 const base = `/c/${encodeURIComponent(slug)}/v1`;
-let key = new URLSearchParams(location.hash.slice(1)).get('key') || '', messages = [], controller, connected = false;
+let key = new URLSearchParams(location.hash.slice(1)).get('key') || '', messages = [], controller, connected = false, streaming = true;
 history.replaceState(null, '', location.pathname);
 $('#key').value = key;
 const status = message => { $('#status').textContent = message; };
@@ -18,6 +18,8 @@ async function request(path, options = {}) {
 async function connect() {
   key = $('#key').value.trim(); $('#send').disabled = true;
   try {
+    const info = await fetch('/api/public-info').then(r => r.ok ? r.json() : null).catch(() => null);
+    streaming = info?.streaming !== false;
     const r = await request('models'), list = await r.json();
     $('#model').replaceChildren(...list.data.map(m => { const option = document.createElement('option'); option.value = m.id; option.textContent = m.id; return option; }));
     connected = !!list.data.length; $('#model').disabled = !connected; $('#send').disabled = !connected; $('#access').hidden = connected;
@@ -36,7 +38,12 @@ $('#compose').addEventListener('submit', async e => {
   $('#send').disabled = true; $('#model').disabled = true; $('#clear').disabled = true; $('#stop').hidden = false; status('Yanıt alınıyor…');
   let reply = '';
   try {
-    const r = await request('chat/completions', { method: 'POST', signal: abort.signal, body: JSON.stringify({ model: $('#model').value, messages: pending, stream: true }) });
+    const r = await request('chat/completions', { method: 'POST', signal: abort.signal, body: JSON.stringify({ model: $('#model').value, messages: pending, stream: streaming }) });
+    if (!streaming) {
+      const payload = await r.json(); reply = payload.choices?.[0]?.message?.content || '';
+      if (!reply) throw new Error('Model metin yanıtı döndürmedi.');
+      answer.textContent = reply; messages = [...pending, { role: 'assistant', content: reply }]; status('Yanıt tamamlandı.'); return;
+    }
     const reader = r.body.getReader(), decoder = new TextDecoder(); let buffer = '', reasoning = '', complete = false;
     const line = value => {
       if (!value.startsWith('data:')) return;

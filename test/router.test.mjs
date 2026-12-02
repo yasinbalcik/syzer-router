@@ -368,6 +368,7 @@ test('CLI profili izole klasöre yazılır, orijinale dokunmaz', async t => {
   const config = await readFile(join(dir, 'clients', 'agent1', 'codex', 'codex-home', 'config.toml'), 'utf8');
   assert.ok(config.includes(`http://127.0.0.1:${port}/c/agent1/v1`));
   assert.ok(config.includes('wire_api = "responses"'));
+  assert.doesNotMatch(config, /model_instructions_file/);
   assert.ok(prof.files.some(f => f.path.includes('codex-home')));
   assert.equal(prof.launch.command, 'codex');
   const claude = await app.manager.applyCli(id, { target: 'claude', port });
@@ -380,6 +381,14 @@ test('CLI profili izole klasöre yazılır, orijinale dokunmaz', async t => {
   const opencode = await app.manager.applyCli(id, { target: 'opencode', port });
   assert.equal(opencode.launch.command, 'opencode');
   assert.equal(JSON.parse(opencode.launch.env.OPENCODE_CONFIG_CONTENT).model, 'syzer/deepseek/deepseek-chat');
+
+  const providerId = await app.manager.addProvider({ template: 'antigravity' });
+  const antigravityId = await app.manager.addConnection({ slug: 'antigravity-agent', name: 'Antigravity agent', defaultModel: `${providerId}/gemini-4-argon-high` });
+  const antigravity = await app.manager.applyCli(antigravityId, { target: 'codex', port });
+  const instructionsPath = join(antigravity.launch.env.CODEX_HOME, 'antigravity-instructions.md');
+  const antigravityConfig = await readFile(join(antigravity.launch.env.CODEX_HOME, 'config.toml'), 'utf8');
+  assert.equal(antigravityConfig.match(/^model_instructions_file = (.+)$/m)?.[1], JSON.stringify(instructionsPath));
+  assert.match(await readFile(instructionsPath, 'utf8'), /Follow the project instructions and respect the active sandbox/);
 });
 
 test('araç çağrısı: Responses ve Messages (stream:false) ve chat', async t => {

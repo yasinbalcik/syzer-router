@@ -3,6 +3,8 @@
 Birden fazla yapay zekâ sağlayıcısını ve hesabını tek masaüstü uygulamasından yönetin.
 Codex CLI, Claude Code, OpenCode ve OpenAI/Anthropic uyumlu istemcilerinizi yerel bir geçide bağlayın.
 
+[Windows x64 kurulumu](https://github.com/yasinbalcik/syzer-router/releases/latest) · [Kullanım kılavuzu](docs/usage.md) · [MIT lisansı](LICENSE)
+
 ## İndirme ve kurulum
 
 1. [Releases](https://github.com/yasinbalcik/syzer-router/releases) sayfasındaki en yeni kararlı sürümü açın.
@@ -13,8 +15,7 @@ Windows 64 bit kurulum paketi Node.js ve npm kurmanızı gerektirmez.
 GitHub'ın **Source code** arşivleri geliştiriciler içindir; kurulum dosyası yerine geçmez.
 `.blockmap` ve `latest.yml` dosyalarını elle indirmeniz gerekmez; otomatik güncelleme bunları kullanır.
 
-Proje şu anda özel test dönemindedir. Bu dönemde indirme sayfası yalnız depoya erişimi olan
-GitHub hesaplarına görünür. Depo herkese açıldığında aynı indirme adresi kullanılacaktır.
+Kaynak kodu ve Windows kurulum paketleri herkese açıktır. İndirmek için GitHub hesabı veya erişim anahtarı gerekmez.
 Kurulum henüz kod imzalama sertifikası taşımadığından Windows bilinmeyen yayıncı uyarısı gösterebilir.
 
 ## İlk kullanım
@@ -36,20 +37,23 @@ Hesaplar ve ayarlar kurulum klasöründen ayrı tutulur ve güncellemede korunur
 İnternet bağlantısı yoksa uygulama çalışmaya devam eder. **Ayarlar → Uygulama güncellemeleri → Şimdi kontrol et** seçeneği de kullanılabilir.
 
 Herkese açık sürümler için GitHub hesabı veya erişim anahtarı gerekmez.
-Özel test döneminde, depoya erişimi olan hesabınızdan yalnız bu depo için **Contents: Read-only**
-izinli bir fine-grained GitHub anahtarı oluşturup **Ayarlar → Uygulama güncellemeleri** alanına kaydedin.
-Depo public olduğunda bu sürüm ve sonrasındaki kurulumlar anahtarsız kontrolü kullanır.
+Özel test döneminde kaydedilmiş erişim anahtarları artık gerekli değildir; Ayarlar bölümünden kaldırılabilir.
 
 ## Özellikler
 
 - Birden fazla sağlayıcı, API anahtarı ve desteklenen OAuth hesapları.
+- [ZCode ve OpenCode Go OAuth](docs/coding-oauth.md): tarayıcıdan hesap bağlama, ZCode proje tokenı ve OpenCode Go oturum yenileme.
+- [Grok, Kimi, ZCode ve OpenCode Go kullanım sorguları](docs/provider-usage.md): dönemsel kota, kalan yüzde ve sağlayıcının bildirdiği sıfırlanma zamanları.
 - [Gemini Web köprüsü](docs/gemini-web-bridge/README.md): Chrome/Edge'deki mevcut Gemini üyeliğini deneysel sağlayıcı olarak bağlama.
 - Hesap önceliği, kota/limit durumunda hesap geçişi ve yedek model zincirleri.
-- OpenAI Chat Completions, Responses ve Anthropic Messages uyumlu yerel geçit.
+- OpenAI Chat Completions, Responses, Anthropic Messages ve Gemini API uyumlu yerel geçit. Gemini çıkışı Gemini API ve Google OAuth modellerinde kullanılabilir.
 - Bağlantıya özel anahtarlar, cihaz erişimi, yerel ağdan yönetim ve model kullanımı.
 - Kullanım analizi, güvenli teşhis kayıtları, kota bildirimleri ve şifreli yedekleme.
+- [Hesap kapasitesi ve public paylaşım](docs/capacity-public-sharing/README.md): kalıcı yerel ölçüm arşivi, hesap türü/model karşılaştırması, süre/bütçe kontrollü sohbet ve API, Cloudflare Quick / ngrok tünelleri.
 
 ## Belgeler ve destek
+
+Syzer Router [MIT lisansı](LICENSE) ile dağıtılır. Üçüncü taraf sağlayıcıların abonelikleri ve hizmet koşulları kendi servislerine aittir.
 
 - [Kullanım kılavuzu](docs/usage.md)
 - [Yerel veriler ve gizlilik](PRIVACY.md)

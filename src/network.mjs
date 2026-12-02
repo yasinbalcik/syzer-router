@@ -41,7 +41,7 @@ export async function shareConnection(manager, id, port) {
   });
   const conn = manager.store.get().connections.find(c => c.id === id);
   const network = networkView(port);
-  const gateways = [{ url: network.localUrl, label: 'Bu bilgisayar', kind: 'local' }, ...network.addresses].map(({ url: origin, label, kind }) => ({ origin, label, kind, profiles: Object.fromEntries(['openai', 'anthropic'].map(protocol => [protocol, buildCliProfile(`gateway-${protocol}`, {
+  const gateways = [{ url: network.localUrl, label: 'Bu bilgisayar', kind: 'local' }, ...network.addresses].map(({ url: origin, label, kind }) => ({ origin, label, kind, profiles: Object.fromEntries(['openai', 'anthropic', 'gemini'].map(protocol => [protocol, buildCliProfile(`gateway-${protocol}`, {
     slug: conn.slug, baseUrl: `${origin}/c/${conn.slug}/v1`, key: conn.apiKey, model: conn.defaultModel || Object.keys(conn.models || {})[0] || 'model',
   }).gateway])) }));
   return { urls: network.urls.map(base => `${base}/chat/${conn.slug}#key=${encodeURIComponent(conn.apiKey)}`), localUrl: `${network.localUrl}/chat/${conn.slug}#key=${encodeURIComponent(conn.apiKey)}`, apiKey: conn.apiKey, gateways };

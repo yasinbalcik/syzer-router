@@ -14,7 +14,7 @@ const criticalHash=data=>createHash('sha256').update(JSON.stringify({
   gatewayKey:data.gatewayKey,webKey:data.webKey,providers:data.providers,combos:data.combos,allowLan:data.allowLan,notificationSettings:data.notificationSettings,
   accounts:Object.fromEntries(Object.entries(data.accounts || {}).map(([id,{stats,quota,lastUsed,apiKeyVerification,modelVerification,...account}])=>[id,account])),
   connections:(data.connections || []).map(({test,...connection})=>connection),
-  devices:(data.devices || []).map(({usage,minuteRequests,lastUsed,...device})=>device),
+  devices:(data.devices || []).map(({usage,minuteRequests,lastUsed,shareUsage,...device})=>device),
 })).digest('hex');
 
 function dpapi(mode, value) {

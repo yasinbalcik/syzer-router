@@ -9,10 +9,14 @@ import deepseekAccount from './deepseek-account.mjs';
 import kimi from './kimi.mjs';
 import copilot from './copilot.mjs';
 import geminiWeb from './gemini-web.mjs';
-export const adapters = { openai, 'openai-responses': responses, 'grok-responses': grok, 'codex-responses': codex, 'google-code-assist': googleOauth, 'deepseek-account': deepseekAccount, 'gemini-web': geminiWeb, kimi, copilot, anthropic, gemini };
+import zcode from './zcode.mjs';
+import opencodeGo from './opencode-go.mjs';
+export const adapters = { openai, 'openai-responses': responses, 'grok-responses': grok, 'codex-responses': codex, 'google-code-assist': googleOauth, 'deepseek-account': deepseekAccount, 'gemini-web': geminiWeb, zcode, 'opencode-go': opencodeGo, kimi, copilot, anthropic, gemini };
 
 // Hazır sağlayıcı şablonları: API anahtarı veya OAuth / PKCE.
 export const templates = [
+  { id: 'zcode', name: 'ZCode (Z.AI OAuth)', type: 'zcode', baseUrl: 'https://api.z.ai/api/coding/paas/v4', oauthMode: 'zcode', oauthNote: 'Z.AI hesabınızla tarayıcıda giriş yapın. Coding Plan erişimi gerekir. Model erişimi için hesabınızda zcode-api-key yoksa oluşturulur; kısa ömürlü proje tokenı bellekte tutulur.' },
+  { id: 'opencode-go', name: 'OpenCode Go (OAuth)', type: 'opencode-go', baseUrl: 'https://opencode.ai/inference/go/v1', oauthMode: 'opencode-go', oauthNote: 'OpenCode hesabınızla tarayıcıda cihaz kodunu onaylayın. Girişte seçilen çalışma alanı ve Go aboneliğiniz kullanılır.' },
   { id: 'gemini-web', name: 'Gemini Web (Deneysel köprü)', type: 'gemini-web', baseUrl: 'https://gemini.google.com', oauthNote: 'Chrome/Edge eklentisiyle ayrı bir Gemini sekmesini bağlayın. Web üyeliğiniz ve sekmede seçtiğiniz model kullanılır. Resmi API değildir; metin ve deneysel araç çağrıları desteklenir, token/kota ölçümü yoktur.' },
   { id: 'kimi', name: 'Kimi Code (OAuth)', type: 'kimi', baseUrl: 'https://api.kimi.ai/coding/v1', oauthMode: 'kimi', oauthNote: 'Kimi hesabınızla cihaz kodunu onaylayın. Global (.ai) veya Çin (.com) hesabınızı giriş penceresinde seçin; Kimi Code erişimi gerekir.' },
   { id: 'github-copilot', name: 'GitHub Copilot (OAuth)', type: 'copilot', baseUrl: 'https://api.githubcopilot.com', oauthMode: 'copilot', oauthNote: 'GitHub hesabınızla cihaz kodunu onaylayın. GitHub girişi sonrasında Copilot model erişimi ayrıca doğrulanır; uygun Copilot planı veya kurum izni gerekir.' },

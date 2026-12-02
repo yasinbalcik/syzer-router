@@ -113,7 +113,7 @@ function ipc() {
   });
   handle('provider:add', i => m().addProvider(i));
   handle('provider:remove', id => m().removeProvider(id));
-  handle('provider:models', id => m().fetchModels(id));
+  handle('provider:models', (id, accountIds) => m().fetchModels(id, accountIds));
   handle('geminiWeb:pair', id => m().pairGeminiWeb(id));
   handle('geminiWeb:extension', () => shell.openPath(app.isPackaged ? path.join(process.resourcesPath, 'gemini-web-bridge') : path.join(__dirname, '..', 'browser-extension', 'gemini-web')));
   handle('oauth:start', async (pid, input) => {
@@ -180,5 +180,12 @@ app.whenReady().then(async () => {
   void updates.check({ startup: true });
   if(ctx.store.recoveredFrom)void dialog.showMessageBox(win,{type:'warning',title:'Syzer Router · Kayıt kurtarıldı',message:'Ayarlar son sağlam otomatik kopyadan kurtarıldı.',detail:'Bozuk kayıt dosyası korundu. Son kayıttan sonraki değişiklikleri kontrol edin.',buttons:['Tamam']});
 });
-app.on('before-quit', () => { quitting = true; ctx?.manager.oauth.close(); });
+let tunnelStopping = false;
+app.on('before-quit', event => {
+  quitting = true; ctx?.manager.oauth.close();
+  if (ctx?.manager.tunnel?.run && !tunnelStopping) {
+    event.preventDefault(); tunnelStopping = true;
+    ctx.manager.stopTunnel().finally(() => app.quit());
+  }
+});
 app.on('window-all-closed', () => { /* tepside çalışmaya devam eder */ });

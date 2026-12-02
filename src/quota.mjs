@@ -68,3 +68,73 @@ export function googleQuota(data) {
   (data.buckets || []).forEach((q, i) => add(q, i));
   return { windows, buckets };
 }
+
+export function kimiQuota(data, now = Date.now()) {
+  const windows = [];
+  const add = (q, id, label, seconds) => {
+    if (!q || typeof q !== 'object') return;
+    const limit = numeric(q.limit), remaining = numeric(q.remaining);
+    const used = numeric(q.used) ?? (limit !== undefined && remaining !== undefined ? limit - remaining : undefined);
+    const ratio = numeric(q.used_ratio);
+    const usedPercent = ratio !== undefined ? ratio * 100 : limit > 0 && used !== undefined ? used / limit * 100 : undefined;
+    if (usedPercent === undefined && used === undefined && limit === undefined) return;
+    const relative = numeric(q.reset_in ?? q.resetIn ?? q.ttl);
+    const resetAt = quotaTime(q.reset_at ?? q.resetAt ?? q.reset_time ?? q.resetTime) ?? (relative >= 0 ? now + relative * 1000 : undefined);
+    windows.push(quotaWindow({ id, label, usedPercent, resetAt, ...(seconds ? { windowSeconds: seconds } : {}),
+      ...(used !== undefined ? { used } : {}), ...(limit !== undefined ? { limit } : {}) }));
+  };
+  add(data.usage, 'weekly', 'Haftalık', 604800);
+  if (Array.isArray(data.limits)) data.limits.forEach((q, i) => {
+    const detail = q?.detail || q, window = q?.window || {};
+    const duration = numeric(window.duration ?? q?.duration ?? detail?.duration);
+    const unit = window.timeUnit || q?.timeUnit || detail?.timeUnit || '';
+    const seconds = duration * (unit.includes('MINUTE') ? 60 : unit.includes('HOUR') ? 3600 : unit.includes('DAY') ? 86400 : 1);
+    add(detail, `limit-${i}`, periodLabel(seconds, q?.name || q?.title || `Kullanım limiti ${i + 1}`), seconds);
+  });
+  for (const [id, q] of Object.entries(data.usages || {})) {
+    const seconds = ({ limit_5h: 18000, limit_7d: 604800, limit_1d: 86400 })[id];
+    add(q, id, periodLabel(seconds, 'Kullanım dönemi'), seconds);
+  }
+  return { windows };
+}
+
+export function grokQuota(data) {
+  const q = data.config;
+  if (!q || typeof q !== 'object') return { windows: [], note: 'Grok bu hesap için kredi kullanım bilgisi paylaşmıyor.' };
+  const limit = numeric(q.monthlyLimit?.val), used = numeric(q.used?.val);
+  const usedPercent = numeric(q.creditUsagePercent) ?? (limit > 0 && used !== undefined ? used / limit * 100 : undefined);
+  const type = q.currentPeriod?.type;
+  const label = type === 'USAGE_PERIOD_TYPE_WEEKLY' ? 'Haftalık' : type === 'USAGE_PERIOD_TYPE_MONTHLY' || q.billingPeriodEnd ? 'Aylık' : 'Kredi dönemi';
+  const cap = numeric(q.onDemandCap?.val), extraUsed = numeric(q.onDemandUsed?.val), balance = numeric(q.prepaidBalance?.val);
+  return { windows: [quotaWindow({ id: 'grok-credits', label, usedPercent, resetAt: q.currentPeriod?.end || q.billingPeriodEnd,
+    ...(type === 'USAGE_PERIOD_TYPE_WEEKLY' ? { windowSeconds: 604800 } : {}) })],
+    ...(balance !== undefined ? { balance: { amount: balance / 100, currency: 'USD' } } : {}),
+    ...(cap !== undefined || extraUsed !== undefined ? { extraUsage: { used: extraUsed === undefined ? undefined : extraUsed / 100, limit: cap === undefined ? undefined : cap / 100, currency: 'USD' } } : {}),
+    note: 'Grok hesabının bildirdiği kredi havuzu; yerel istek/token sayacı değildir.' };
+}
+
+export function opencodeQuota(data) {
+  const windows = [];
+  for (const [key, label, seconds] of [['rolling', '5 saatlik', 18000], ['weekly', 'Haftalık', 604800], ['monthly', 'Aylık', undefined]]) {
+    const q = data.usage?.[key];
+    if (q && typeof q === 'object') windows.push(quotaWindow({ id: key, label, usedPercent: q.percent, resetAt: q.resetsAt,
+      ...(seconds ? { windowSeconds: seconds } : {}) }));
+  }
+  return { windows };
+}
+
+export function zcodeQuota(data) {
+  const windows = [];
+  for (const q of Array.isArray(data.limits) ? data.limits : []) {
+    let label, group, seconds;
+    const modelLimit = q.type === 'TOKENS_LIMIT' || q.type === 'CREDIT_LIMIT';
+    if (modelLimit && q.unit === 3 && q.number === 5) { label = '5 saatlik'; seconds = 18000; }
+    else if (modelLimit && q.unit === 6 && q.number === 1) { label = 'Haftalık'; seconds = 604800; }
+    else if (q.type === 'TIME_LIMIT' && q.unit === 5 && q.number === 1) { label = 'Aylık'; group = 'MCP / araçlar'; }
+    else continue;
+    if (q.type === 'CREDIT_LIMIT') group = 'Kredi';
+    windows.push(quotaWindow({ id: `${q.type}-${q.unit}-${q.number}`, label, group, usedPercent: q.percentage, resetAt: q.nextResetTime,
+      ...(seconds ? { windowSeconds: seconds } : {}), ...(['TIME_LIMIT', 'CREDIT_LIMIT'].includes(q.type) ? { used: numeric(q.currentValue), limit: numeric(q.usage) } : {}) }));
+  }
+  return { windows, ...(typeof data.level === 'string' ? { plan: data.level } : {}) };
+}

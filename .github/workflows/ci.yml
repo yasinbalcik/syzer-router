@@ -19,5 +19,11 @@ jobs:
           python-version: '3.x'
       - run: npm ci
       - run: npm test
+      - run: npm run test:ui
+      - run: npm run test:experience
+      - run: npm run test:web
+      - run: npm run test:expansion
+      - run: npm run test:native
+      - run: npm run test:capacity
       - run: npm run test:startup
       - run: npm run test:gemini-web

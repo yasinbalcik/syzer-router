@@ -1,6 +1,6 @@
 # Kaynak kodundan çalıştırma
 
-Geliştirme ortamı için Node.js 22 veya üzeri ve npm gerekir.
+Geliştirme ortamı için Node.js 22.13 veya üzeri ve npm gerekir. Ölçüm arşivi Node'un yerleşik `node:sqlite` modülünü kullanır.
 Gemini Web araç zincirinin Python dosyası yazma/çalıştırma testleri için `python` komutuyla erişilebilen Python 3 de gerekir. Uygulamanın kendisi Python gerektirmez.
 
 ```powershell

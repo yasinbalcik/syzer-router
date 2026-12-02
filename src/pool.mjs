@@ -10,7 +10,7 @@ const QUOTA_CODES = new Set(['insufficient_quota', 'quota_exceeded', 'usage_limi
 const RATE_CODES = new Set(['rate_limit_exceeded', 'rate_limited', 'too_many_requests', 'overloaded_error', 'resource_exhausted']);
 
 /** Hata limit/kota mi? Oyleyse hesabin ne zaman tekrar denenebilecegini dondurur. */
-export function classify(err, now = Date.now(), model) {
+export function classify(err, now = Date.now(), model, rateLimitAttempt = 0) {
   if ([400, 401, 403, 404].includes(err.status) && !QUOTA_CODES.has(String(err.code))) {
     if (err.status === 401) return { state: 'auth', until: now + 3600000, reason: 'auth' };
     if (err.status === 403) return { state: 'model_access', until: now + 3600000, reason: 'model_access', model:model || '' };
@@ -18,12 +18,16 @@ export function classify(err, now = Date.now(), model) {
   }
   const code = String(err.code || '').toLowerCase();
   const quota = QUOTA_CODES.has(code) || err.status === 402;
+  const modelCapacity = err.status === 429 && code === 'model_capacity_exhausted' && model;
   if (!quota && err.status !== 429 && !RATE_CODES.has(code)) return null;
   let until = null;
   if (err.retryAfter != null) { const s = Number(err.retryAfter); until = Number.isFinite(s) ? now + Math.max(1, s) * 1000 : Date.parse(err.retryAfter); }
   if (!Number.isFinite(until) && err.resetAt) { const n = Number(err.resetAt); until = Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.parse(err.resetAt); }
-  if (!Number.isFinite(until) || until <= now || until > now + 32 * 86400000) until = quota ? now + 3600000 : now + 60000;
-  return { state: quota ? 'exhausted' : 'cooldown', until, reason: quota ? 'quota' : 'rate_limit', code };
+  const rateDelay = rateLimitAttempt ? Math.min(60000, 8000 * 2 ** (rateLimitAttempt - 1)) : 60000;
+  if (!Number.isFinite(until) || until <= now || until > now + 32 * 86400000) until = now + (quota ? 3600000 : modelCapacity ? 5000 : rateDelay);
+  if (modelCapacity) return { state: 'cooldown', until, reason: 'model_capacity', model, code };
+  if (quota) return { state: 'exhausted', until, reason: 'quota', code };
+  return { state: 'cooldown', until, reason: 'rate_limit', code, ...(rateLimitAttempt ? { rateLimitAttempt } : {}) };
 }
 
 export class Pool {
@@ -76,8 +80,11 @@ export class Pool {
     await this.store.update(d => {
       const account=d.accounts[accountId];if(!account)return d;
       const at=this.now();
-      if(info.reason==='model_access') {
-        account.modelVerification={status:'denied',model:info.model,httpStatus:403,checkedAt:at,until:info.until};
+      const usage = d.usage[accountId];
+      const current = info.reason === 'model_capacity' ? usage?.modelBlocks?.[info.model] : usage;
+      if ((info.rateLimitAttempt || info.reason === 'model_capacity') && current?.reason === info.reason && current.until > info.until) return d;
+      if(info.reason==='model_access' || info.reason==='model_capacity') {
+        if(info.reason==='model_access') account.modelVerification={status:'denied',model:info.model,httpStatus:403,checkedAt:at,until:info.until};
         return {...d,usage:{...d.usage,[accountId]:{...(d.usage[accountId] || {}),modelBlocks:{...(d.usage[accountId]?.modelBlocks || {}),[info.model]:{...info,at}}}}};
       }
       if(info.reason==='auth' && account.authType!=='oauth')account.apiKeyVerification={status:'invalid',checkedAt:at,httpStatus:401,modelTested:true,reason:'Sağlayıcı gerçek model isteğinde anahtarı reddetti (401).'};
@@ -96,7 +103,7 @@ export class Pool {
   }
 
   /** Secili modeli, hata/limitte sonraki hesaba gecerek calistirir. operation(account, adapter, secret) ic olay uretecini dondurmeli. */
-  async run(conn, provider, operation, { signal, model } = {}) {
+  async run(conn, provider, operation, { signal, model, decisions = [] } = {}) {
     const adapter = this.adapters[provider.type];
     if (!adapter) throw new RouterError(400, `Bilinmeyen sağlayıcı türü: ${provider.type}`);
     const ids = this.accountOrder(conn, provider.id);
@@ -104,7 +111,13 @@ export class Pool {
     let attempts = 0, lastErr = null;
     for (const id of ids) {
       signal?.throwIfAborted();
-      if (this.blocked(id,this.now(),model) != null) continue;
+      const blocked = this.blocked(id,this.now(),model);
+      if (blocked != null) {
+        const usage = this.store.get().usage[id];
+        const block = usage?.until === blocked ? usage : usage?.modelBlocks?.[model];
+        decisions.push({ accountId: id, providerId: provider.id, model, reason: block?.reason || 'unavailable', until: blocked });
+        continue;
+      }
       const account = this.store.get().accounts[id];
       attempts++;
       this._inflight.set(id, (this._inflight.get(id) || 0) + 1);
@@ -113,6 +126,7 @@ export class Pool {
       try {
         const secret = await this.secretOf(id);
         const events = await operation({ ...account, secret }, adapter);
+        decisions.push({ accountId: id, providerId: provider.id, model, reason: 'selected' });
         await this.recordRouting(conn.id, id, attempts, { providerId: provider.id, model });
         if (this.store.get().usage[id]) await this.store.update(d => { const u = { ...d.usage }; const blocks=u[id]?.modelBlocks; if(blocks)u[id]={modelBlocks:blocks};else delete u[id]; return { ...d, usage: u }; });
         if (!events?.[Symbol.asyncIterator]) { release(); return { events, accountId: id, label: account.label }; }
@@ -120,9 +134,19 @@ export class Pool {
       } catch (err) {
         release();
         const diagnostic = diagnose(err, { cancelled: !!signal?.aborted });
+        decisions.push({ accountId: id, providerId: provider.id, model, reason: diagnostic.code });
         err.syzerContext = { connectionId: conn.id, accountId: id, providerId: provider.id, model };
         err.syzerDiagnostic = diagnostic;
-        const info = classify(err, this.now(),model);
+        const now = this.now();
+        let rateLimitAttempt = 0;
+        if (provider.oauth?.mode === 'antigravity' && err.status === 429) {
+          const previous = this.store.get().usage[id];
+          rateLimitAttempt = 1;
+          if (previous?.rateLimitAttempt && previous.until + 60000 > now) {
+            rateLimitAttempt = Math.min(4, previous.rateLimitAttempt + Number(previous.until <= now));
+          }
+        }
+        const info = classify(err, now, model, rateLimitAttempt);
         if (diagnostic.code !== 'cancelled') {
           await this.store.update(d => recordDiagnosis(activity(d, { type: info ? 'account_limited' : 'request_error', connectionId: conn.id, accountId: id, providerId: provider.id, model, reason: info?.reason, until: info?.until, diagnosis: diagnostic.title }, this.now()), err.syzerContext, diagnostic, this.now()));
           err.syzerRecorded = true;
@@ -134,13 +158,27 @@ export class Pool {
     }
     // hicbiri hazir degil
     const d = this.store.get();
-    const waits = ids.map(id => this.blocked(id,this.now(),model)).filter(t => Number.isFinite(t) && t > this.now());
+    const now = this.now();
+    const waits = ids.map(id => this.blocked(id, now, model)).filter(t => Number.isFinite(t) && t > now);
+    const usage = d.usage[ids[0]];
+    const block = usage?.until > now ? usage : usage?.modelBlocks?.[model];
+    if (ids.length === 1 && provider.oauth?.mode === 'antigravity' && waits.length && block?.diagnostic?.status === 429) {
+      const retryAfter = Math.ceil((waits[0] - now) / 1000);
+      const diagnosis = block.diagnostic;
+      throw new RouterError(429, `${provider.name} · ${model}: ${diagnosis.title}. ${retryAfter} saniye sonra tekrar deneyin.`, {
+        code: diagnosis.code === 'model_capacity' ? 'model_capacity_exhausted' : diagnosis.code === 'quota_exhausted' ? 'insufficient_quota' : 'rate_limit_exceeded',
+        retryAfter,
+        syzerDiagnostic: diagnosis,
+        syzerContext: { connectionId: conn.id, providerId: provider.id, accountId: ids[0], model },
+        syzerRecorded: !!lastErr?.syzerRecorded,
+      });
+    }
     const e = new RouterError(429, `"${provider.name}" havuzundaki tüm hesaplar limitte veya hata veriyor.`, { code: 'all_accounts_unavailable' });
     const blockedId = ids.find(id => d.usage[id]?.diagnostic);
     e.syzerDiagnostic = lastErr?.syzerDiagnostic || d.usage[blockedId]?.diagnostic;
     e.syzerContext = lastErr?.syzerContext || { connectionId: conn.id, providerId: provider.id, accountId: blockedId, model };
     e.syzerRecorded = !!lastErr?.syzerRecorded;
-    if (waits.length) e.retryAfter = Math.ceil((Math.min(...waits) - this.now()) / 1000);
+    if (waits.length) e.retryAfter = Math.ceil((Math.min(...waits) - now) / 1000);
     throw lastErr && !waits.length ? lastErr : e;
   }
 
@@ -181,11 +219,17 @@ export class Pool {
       const secret = await this.secretOf(accountId);
       credential = this.store.get().accounts[accountId]?.secret;
       const result = provider.quotaQuery ? await queryCustomQuota(provider,{...a,secret},adapter,this.fetch) : await adapter.quota({ ...a, secret }, { provider, fetch: this.fetch, now: this.now() });
+      let savedQuota = null;
       await this.store.update(dd => {
         if (!dd.accounts[accountId] || dd.accounts[accountId].secret !== credential || JSON.stringify(dd.providers.find(p=>p.id===a.providerId)?.quotaQuery)!==querySignature) return dd;
         const quota = { ...result, supported: result != null, checkedAt: this.now(), updatedAt: this.now() };
+        savedQuota = quota;
         return quotaAlert({ ...dd, accounts: { ...dd.accounts, [accountId]: { ...dd.accounts[accountId], quota } } }, accountId, quota, this.now());
       });
+      const current = this.store.get().accounts[accountId];
+      if (savedQuota && current?.secret === credential) {
+        try { this.history?.quota(current, current.quota, this.now()); } catch { if (this.history) this.history.error = 'Kota ölçümü arşive yazılamadı.'; }
+      }
       return { ok: true, supported: result!=null, ...result };
     } catch (err) {
       const retry = Number(err.retryAfter);

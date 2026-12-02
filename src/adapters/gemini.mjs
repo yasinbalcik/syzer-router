@@ -11,12 +11,17 @@ export default {
   },
   async stream(chat, model, account, { provider, fetch, signal }) {
     const { request, nameMap } = chatToGemini(chat);
-    const r = await fetch(join(provider.baseUrl, `models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`), {
-      method: 'POST', headers: { ...this.headers(provider, account), accept: 'text/event-stream' },
+    const r = await this.gemini(request, model, account, { provider, fetch, signal, stream: true });
+    return geminiStreamToEvents(r, { nameMap });
+  },
+  async gemini(request, model, account, { provider, fetch, signal, stream }) {
+    const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+    const r = await fetch(join(provider.baseUrl, `models/${encodeURIComponent(model)}:${method}`), {
+      method: 'POST', headers: { ...this.headers(provider, account), accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify(request), signal, redirect: 'error',
     });
     if (!r.ok) throw await upstreamError(r, provider.name);
-    return geminiStreamToEvents(r, { nameMap });
+    return r;
   },
   async models(account, { provider, fetch }) {
     const r = await fetch(join(provider.baseUrl, 'models?pageSize=1000'), { headers: this.headers(provider, account), signal: AbortSignal.timeout(30000) });

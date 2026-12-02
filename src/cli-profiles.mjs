@@ -10,15 +10,29 @@ export const CLI_TARGETS = [
   { id: 'hermes', name: 'Hermes', api: 'chat', note: '~/.hermes/config.yaml örneği.' },
   { id: 'gateway-openai', name: 'OpenAI uyumlu Gateway', api: 'chat', gateway: true, note: 'Chat Completions ve Responses API çıktıları.' },
   { id: 'gateway-anthropic', name: 'Anthropic uyumlu Gateway', api: 'messages', gateway: true, note: 'Messages API çıktısı.' },
+  { id: 'gateway-gemini', name: 'Gemini uyumlu Gateway', api: 'gemini', gateway: true, note: 'Gemini API çıktısı.' },
 ];
 
 const isWin = process.platform === 'win32';
+const antigravityCodexInstructions = 'You are a coding assistant working with the user. Follow the project instructions and respect the active sandbox and approval rules. Use the available tools when they are needed. Verify changes when possible and report the result clearly.\n';
 const launcher = (name, env, cmd, dir) => {
   if (isWin) return { dir, path: join(dir, `${name}.cmd`), content: `@echo off\r\n` + Object.entries(env).map(([k, v]) => `set "${k}=${v}"`).join('\r\n') + `\r\n${cmd} %*\r\n` };
   return { dir, path: join(dir, `${name}.sh`), content: `#!/usr/bin/env bash\n` + Object.entries(env).map(([k, v]) => `export ${k}="${v}"`).join('\n') + `\nexec ${cmd} "$@"\n` };
 };
 
-export function buildCliProfile(target, { slug, baseUrl, key, model, rootDir }) {
+export function buildCliProfile(target, { slug, baseUrl, key, model, rootDir, antigravity = false }) {
+  if (target === 'gateway-gemini') {
+    const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '') + '/v1beta';
+    const headers = { 'x-goog-api-key': key, 'content-type': 'application/json' };
+    const body = { contents: [{ role: 'user', parts: [{ text: 'Merhaba' }] }] };
+    const modelUrl = `${root}/models/${encodeURIComponent(model)}`;
+    return { target, files: [], instructions: 'İstemcide Gemini API protokolünü seçip Gateway adresini ve bağlantı anahtarını girin.',
+      gateway: { protocol: 'gemini', baseUrl: root, apiKey: key, model, modelsUrl: `${root}/models`, requests: [
+        { name: 'Generate Content', url: `${modelUrl}:generateContent`, method: 'POST', headers, body },
+        { name: 'Stream Generate Content', url: `${modelUrl}:streamGenerateContent?alt=sse`, method: 'POST', headers, body },
+      ] },
+    };
+  }
   if (['gateway-openai', 'gateway-anthropic'].includes(target)) {
     const root = baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
     const anthropic = target === 'gateway-anthropic';
@@ -34,16 +48,21 @@ export function buildCliProfile(target, { slug, baseUrl, key, model, rootDir }) 
   const dir = join('clients', slug, target);
   const abs = p => join(rootDir, p);
   if (target === 'codex') {
-    const home = abs(join(dir, 'codex-home'));
+    const homeDir = join(dir, 'codex-home');
+    const home = abs(homeDir);
     // Windows' Unix control socket cannot fit inside deeply nested isolated homes.
     // Keep the existing profile/history in place and run the TUI without that daemon.
     const args = isWin ? ['--no-daemon'] : [];
     const env = { CODEX_HOME: home, SYZER_KEY: key, ...(isWin ? { TERM: 'xterm-256color' } : {}) };
-    const config = `# Syzer Router — izole Codex profili. Orijinal ~/.codex'e dokunmaz.\nmodel = "${model}"\nmodel_provider = "syzer"\n\n[model_providers.syzer]\nname = "Syzer Router"\nbase_url = "${baseUrl}"\nwire_api = "responses"\nenv_key = "SYZER_KEY"\n`;
-    return { target, instructions: `Bu bağlantıyı Codex CLI'da kullanmak için üretilen "${slug}-codex" başlatıcısını çalıştır. Kendi CODEX_HOME klasörünü kullanır; normal codex kurulumun etkilenmez.`,
+    const instructionsPath = join(homeDir, 'antigravity-instructions.md');
+    const instructionsSetting = antigravity ? `model_instructions_file = ${JSON.stringify(abs(instructionsPath))}\n` : '';
+    const config = `# Syzer Router — izole Codex profili. Orijinal ~/.codex'e dokunmaz.\nmodel = "${model}"\nmodel_provider = "syzer"\n${instructionsSetting}\n[model_providers.syzer]\nname = "Syzer Router"\nbase_url = "${baseUrl}"\nwire_api = "responses"\nenv_key = "SYZER_KEY"\n`;
+    const note = antigravity ? ' Bu profil Antigravity için kısa Codex temel talimatlarını kullanır.' : '';
+    return { target, instructions: `Bu bağlantıyı Codex CLI'da kullanmak için üretilen "${slug}-codex" başlatıcısını çalıştır. Kendi CODEX_HOME klasörünü kullanır.${note}`,
       launch: { command: 'codex', args, env },
       files: [
-        { dir: join(dir, 'codex-home'), path: join(dir, 'codex-home', 'config.toml'), content: config },
+        ...(antigravity ? [{ dir: homeDir, path: instructionsPath, content: antigravityCodexInstructions }] : []),
+        { dir: homeDir, path: join(homeDir, 'config.toml'), content: config },
         launcher(`${slug}-codex`, env, ['codex', ...args].join(' '), dir),
       ] };
   }

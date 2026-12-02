@@ -1,18 +1,20 @@
 <!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:">
-<title>Syzer Router</title><link rel="stylesheet" href="style.css"><script src="bridge.js" defer></script><script src="app.js" defer></script></head>
+<title>Syzer Router</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="design.css"><script src="bridge.js" defer></script><script src="insights-sharing.js" defer></script><script src="workspace.js" defer></script><script src="app.js" defer></script></head>
 <body>
 <aside>
   <div class="brand"><span class="brand-mark">S</span><div><b>Syzer</b><span class="brand-caption">Model Router</span></div></div>
   <div class="nav-caption">ÇALIŞMA ALANI</div>
   <nav id="nav">
-    <button data-tab="overview" class="on"><span class="nav-icon">◫</span>Genel bakış</button>
+    <button data-tab="overview" class="on"><span class="nav-icon">◫</span>Çalışma alanı</button>
     <button data-tab="connections"><span class="nav-icon">⌘</span>Bağlantılar</button>
     <button data-tab="providers"><span class="nav-icon">◈</span>Sağlayıcılar</button>
     <button data-tab="combos"><span class="nav-icon">⇄</span>Yedek zincirleri</button>
     <button data-tab="activity"><span class="nav-icon">◷</span>Etkinlik</button>
     <button data-tab="analytics"><span class="nav-icon">▥</span>Kullanım analizi</button>
+    <button data-tab="capacity"><span class="nav-icon">▤</span>Hesap kapasitesi</button>
+    <button data-tab="sharing"><span class="nav-icon">◎</span>İnternetten paylaş</button>
     <button data-tab="diagnostics"><span class="nav-icon">⊙</span>Teşhis</button>
     <button data-tab="settings"><span class="nav-icon">⚙</span>Ayarlar</button>
     <button data-tab="devices"><span class="nav-icon">▣</span>Cihazlar</button>
@@ -22,7 +24,7 @@
   </nav>
   <div class="sidebar-foot"><div class="gate"><span class="dot"></span><b>Yerel geçit</b></div><span id="gate-url">Bağlanıyor…</span><small>Bu bilgisayarda çalışır.</small></div>
 </aside>
-<main><div class="toolbar"><div class="breadcrumb">Syzer Router <span>/</span> <b id="page-title">Genel bakış</b></div><div class="row"><span class="live-pill"><i></i> Canlı</span><button id="refresh-state" class="icon-button" aria-label="Durumu yenile" title="Durumu yenile">↻</button></div></div><section id="view"></section></main>
+<main><div class="toolbar"><div class="breadcrumb">Syzer Router <span>/</span> <b id="page-title">Çalışma alanı</b></div><div class="row"><span class="live-pill"><i></i> Canlı</span><button id="refresh-state" class="icon-button" aria-label="Durumu yenile" title="Durumu yenile">↻</button></div></div><section id="view"></section></main>
 <div id="toast" role="status" hidden></div>
 <dialog id="dlg"></dialog>
 </body></html>

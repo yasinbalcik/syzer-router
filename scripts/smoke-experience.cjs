@@ -44,9 +44,13 @@ app.whenReady().then(async () => {
     { id: 'd2', connectionId: 'review', connectionName: 'Kod inceleme', providerName: 'Claude', accountLabel: 'Claude · Çalışma', model: 'claude-sonnet', code: 'session_expired', title: 'Oturum süresi doldu', detail: 'Sağlayıcılar bölümünde bu hesapla yeniden giriş yapın.', action: 'providers', firstAt: now - 600000, lastAt: now - 120000, occurrences: 2 },
     { id: 'd3', connectionId: 'luna', connectionName: 'Hızlı işler', providerName: 'Codex', accountLabel: 'Codex · Kişisel', model: 'gpt-6-luna', code: 'network', title: 'Ağ bağlantısı kurulamadı', detail: 'İnternet, DNS, VPN ve sağlayıcı adresini kontrol edip bağlantı testini yeniden çalıştırın.', action: 'providers', firstAt: now - 900000, lastAt: now - 800000, resolvedAt: now - 500000, occurrences: 1 },
   ];
-  let launched, comboSaved, notificationsSaved, rejectTest = false, testCalls = 0;
+  let launched, comboSaved, notificationsSaved, connectionSaved, rejectTest = false, testCalls = 0;
+  state.capabilities.workspaceProjects = true;
   const handle = (name, fn) => ipcMain.handle(name, async (_e, ...args) => ({ ok: true, data: await fn(...args) }));
   handle('state', () => state);
+  handle('updates:state', () => ({ status: 'idle', version: '0.1.2', enabled: false }));
+  handle('provider:models', id => state.providers.find(p => p.id === id)?.catalog || []);
+  handle('conn:save', input => { connectionSaved = input; const c = state.connections.find(c => c.id === input.id); if (!c) throw new Error('Fixture connection missing'); Object.assign(c, input, input.projectDir !== undefined ? { lastProjectDir: input.projectDir } : {}); if (input.cli !== c.lastCli) delete c.lastCli; return c.id; });
   handle('clipboard', () => true);
   handle('conn:applyCli', (_id, target) => ({ target, launch: { command: target }, files: [], instructions: 'Profil hazır.' }));
   handle('project:choose', () => 'C:\\Projeler\\Yeni');
@@ -76,9 +80,26 @@ app.whenReady().then(async () => {
     await fs.writeFile(path.join(process.env.SYZER_EXPERIENCE_PREVIEW, `${name}.png`), (await win.webContents.capturePage()).toPNG());
   };
   const noOverflow = async label => assert.equal(await run(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth`), true, label);
-  await until(`document.querySelector('.metrics')`);
+  await until(`document.querySelector('.workspace-tabs')`);
   assert.equal(await run(`getComputedStyle(document.documentElement).colorScheme`), 'dark');
   assert.ok(await run(`document.querySelector('#view').textContent.includes('Grok · Çalışma')`));
+  assert.equal(await run(`document.querySelectorAll('.workspace-tab').length`), 3);
+  await run(`document.querySelector('[data-workspace-id="luna"]').click()`);
+  assert.equal(await run(`document.querySelector('[data-workspace-selected]').dataset.workspaceSelected`), 'luna');
+  await run(`load()`);
+  assert.equal(await run(`document.querySelector('[data-workspace-selected]').dataset.workspaceSelected`), 'luna', 'workspace selection survives refresh');
+  await run(`document.querySelector('[data-workspace-id="work"]').click(); document.querySelector('[data-workspace-account="g1"] button[aria-label$="aşağı taşı"]').click()`);
+  await until(`document.querySelector('[data-workspace-account]').dataset.workspaceAccount === 'g2'`);
+  assert.deepEqual(connectionSaved.accountIds, ['g2', 'g1']);
+  assert.equal(connectionSaved.defaultModel, 'grok/grok-code');
+  assert.equal(connectionSaved.routingStrategy, 'ordered');
+  assert.equal(await run(`document.querySelector('[data-workspace-account="g2"] button[aria-label$="aşağı taşı"]').disabled`), false, 'reordering remains usable after saving');
+  await run(`document.querySelector('.workspace-panel-heading .b').click(); document.querySelector('input[aria-label="Çalışma alanı proje klasörü"]').value = 'C:\\\\Projeler\\\\Yeni'; document.querySelector('#dlg .actions .p').click()`);
+  await until(`!document.querySelector('#dlg').open`);
+  assert.equal(connectionSaved.projectDir, 'C:\\Projeler\\Yeni');
+  // Restore the original remembered folder for the existing launch regression below.
+  state.connections.find(c => c.id === 'work').lastProjectDir = 'C:\\Projeler\\Atlas';
+  await run('load()');
   await screenshot('overview-1280');
   await nav('connections'); await noOverflow('connections at 1280'); await screenshot('connections-1280');
   await run(`document.querySelector('[data-connection-id="work"] .connection-primary .p').click()`);

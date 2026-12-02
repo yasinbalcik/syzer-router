@@ -66,10 +66,16 @@ test('real HTTP web management, scoped sharing, model streaming and live LAN dis
   const localGateway = share.gateways.find(g => g.origin === base);
   assert.equal(localGateway.profiles.openai.baseUrl, `${base}/c/shared/v1`);
   assert.equal(localGateway.profiles.anthropic.baseUrl, `${base}/c/shared`);
+  assert.equal(localGateway.profiles.gemini.baseUrl, `${base}/c/shared/v1beta`);
   // Submit exactly the exported requests, proving their URLs, auth and bodies work.
   for (const [protocol, profile] of Object.entries(localGateway.profiles)) {
     for (const request of profile.requests) {
       const response = await fetch(request.url, { method: request.method, headers: request.headers, body: JSON.stringify(request.body) });
+      if (protocol === 'gemini') {
+        assert.equal(response.status, 400, 'the Gemini endpoint requires a Google-backed target');
+        assert.equal((await response.json()).error.status, 'INVALID_ARGUMENT');
+        continue;
+      }
       assert.equal(response.status, 200, request.name);
       const data = await response.json();
       if (protocol === 'anthropic') { assert.equal(data.type, 'message'); assert.equal(data.content[0].text, 'Merhaba ağ'); }
